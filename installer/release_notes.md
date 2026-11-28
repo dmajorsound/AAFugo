@@ -10,11 +10,15 @@
 
 AAFUGO hands a REAPER session to the mixer.
 
-**This first beta (0.1)** adds two actions to **Extensions**:
-- **AAFUGO: Export session…** – saves the project, shows the Pre-Flight list and exports a DAWproject (Nuendo/Cubase, Studio One, Bitwig) with folders, plugins, colors, fades and clip gain into the folder *AAFUGO export* next to your project.
+**Beta 0.2** – actions in **Extensions**:
+- **AAFUGO: Export AAF for Pro Tools…** and **AAFUGO: Export AAF for Nuendo / Cubase…** – audio embedded, fades and crossfades, clip gain, track volume and pan including automation, BWF timecode, the item channel modes (mono, left, right, reverse). Stereo goes out as mono pairs NAME.L / NAME.R, the way Pro Tools and Nuendo exchange it. Plugins are listed as comments.
+- Items with take FX, pitch or playrate can be rendered first (your session stays as it is).
+- **AAFUGO: Export DAWproject…** – Nuendo/Cubase 14+, Studio One, Bitwig, with folders, plugins and colors.
 - **AAFUGO: Sort non-audio items onto their own tracks** – MIDI, video and empty items go onto NON-AUDIO tracks (one undo step).
+- **AAFUGO: Read manual** – opens the online manual.
+- **Updates:** when a new version is out, the Extensions menu shows it and downloads and opens the installer.
 
-AAF for Pro Tools, Logic and Resolve, rendering of items with FX or pitch, the boarding-pass dialog and the Flight Report follow in the next versions.
+Everything goes into the folder *AAFUGO export* next to your project. The boarding-pass dialog, the Verified stamp and the Flight Report follow in the next version.
 
 ### Download
 - **Mac** (Apple Silicon and Intel): `AAFUGO-VERSION-mac.dmg` below
@@ -23,7 +27,7 @@ AAF for Pro Tools, Logic and Resolve, rendering of items with FX or pitch, the b
 ### Install
 1. Quit REAPER first.
 2. **Mac:** open the .dmg and double-click **Install AAFUGO**. **Windows:** open the installer. Click through; it puts AAFUGO into the REAPER UserPlugins folder.
-3. Start REAPER and open **Extensions → AAFUGO: Export session…**
+3. Start REAPER and open **Extensions → AAFUGO: Export AAF for Pro Tools…** (or Nuendo / Cubase)
 
 ### Uninstall
 - **Mac:** quit REAPER, open the .dmg and double-click **Uninstall AAFUGO** (also below as `AAFUGO-VERSION-mac-uninstall.pkg`).

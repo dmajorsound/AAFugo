@@ -375,6 +375,32 @@ static void preflight(Session &s, size_t nameLimit = 31) {
     std::snprintf(b, sizeof b, "%zu non-audio item%s sorted out", s.nonaudio.size(), plural(s.nonaudio.size()));
     F.push_back({"note", b, ks});
   }
+  {  // duplicate track names: numbered in the AAF
+    std::map<std::string, int> seen;
+    std::string dup;
+    for (auto &t : s.tracks)
+      if (++seen[t.name] == 2) dup += (dup.empty() ? "" : ", ") + t.name;
+    if (!dup.empty()) F.push_back({"note", "Duplicate track names get a number", dup + " - the second one gets (2)"});
+  }
+  {  // what the mix part of an AAF can't carry
+    std::string bal, fold;
+    int nb = 0, nf = 0;
+    for (auto &t : s.tracks) {
+      if (t.isFolder) continue;
+      if (t.channels == 2 && (std::fabs(t.pan) > 1e-6 || !t.panEnv.empty()) && nb++ < 4) bal += (bal.empty() ? "" : ", ") + t.name;
+      if ((t.folderAutomation || !t.folderPans.empty()) && nf++ < 4) fold += (fold.empty() ? "" : ", ") + t.name;
+    }
+    if (nb) F.push_back({"warning", "Pan on stereo tracks stays out", bal});
+    if (nf) F.push_back({"warning", "Folder pan or automation stays out", fold + " - folder faders are included"});
+    int cm = 0;
+    for (auto &t : s.tracks)
+      for (auto &c : t.clips)
+        if (c.chanmode) cm++;
+    if (cm) {
+      std::snprintf(b, sizeof b, "%d item%s with a channel mode (mono, left, right, reverse)", cm, plural(cm));
+      F.push_back({"note", b, "AAF follows them; DAWproject exports the full file for now"});
+    }
+  }
   std::set<int> other;
   for (auto &t : s.tracks)
     for (auto &c : t.clips)
@@ -415,6 +441,12 @@ Session parseRpp(const std::string &text, const std::string &path) {
   std::map<std::string, std::shared_ptr<Source>> sources;
   int depth = 0;
   std::vector<std::string> parents;
+  struct FolderMix {
+    double volume, pan;
+    std::string name;
+    bool automated;
+  };
+  std::vector<FolderMix> folders;
   int ti = 0;
   for (auto &e : root->entries) {
     if (!e.child || e.child->tag != "TRACK") continue;
@@ -427,16 +459,46 @@ Session parseRpp(const std::string &text, const std::string &path) {
     if (auto fx = tn.child("FXCHAIN")) tr.fx = parseFx(*fx);
     tr.depth = depth;
     tr.parent = parents.empty() ? "" : parents.back();
+    // track envelopes (active ones): REAPER stores pan envelopes inverted, +1 = hard left
+    auto env = [&](const char *tag, bool isPan) {
+      std::vector<EnvPoint> pts;
+      const Node *e = tn.child(tag);
+      if (!e) return pts;
+      if (auto act = e->first("ACT"); act && act->size() > 1 && (*act)[1] == "0") return pts;
+      for (auto &en : e->entries)
+        if (!en.child && en.tok.size() > 2 && en.tok[0] == "PT") {
+          EnvPoint p;
+          p.time = numAt(&en.tok, 1);
+          p.value = numAt(&en.tok, 2);
+          if (isPan) p.value = -p.value;
+          p.shape = en.tok.size() > 3 ? int(numAt(&en.tok, 3)) : 0;
+          pts.push_back(p);
+        }
+      return pts;
+    };
+    tr.volEnv = env("VOLENV2", false);
+    tr.panEnv = env("PANENV2", true);
+    if (auto vp = tn.first("VOLPAN")) {
+      tr.volume = numAt(vp, 1, 1.0);
+      tr.pan = numAt(vp, 2, 0.0);
+    }
+    for (auto &fm : folders) {
+      tr.folderGain *= fm.volume;
+      tr.folderAutomation = tr.folderAutomation || fm.automated;
+      if (std::fabs(fm.pan) > 1e-6) tr.folderPans.push_back({fm.name, fm.pan});
+    }
     if (auto bus = tn.first("ISBUS")) {
       int a = int(numAt(bus, 1)), b = int(numAt(bus, 2, -1));
       if (a == 1) {
         tr.isFolder = true;
         depth++;
         parents.push_back(tr.name);
+        folders.push_back({tr.volume, tr.pan, tr.name, !tr.volEnv.empty() || !tr.panEnv.empty()});
       } else if (a == 2) {
         for (int k = 0; k < -b && !parents.empty(); k++) {
           depth--;
           parents.pop_back();
+          if (!folders.empty()) folders.pop_back();
         }
       }
     }
@@ -496,6 +558,9 @@ Session parseRpp(const std::string &text, const std::string &path) {
       c.fadeOut = eff(fo);
       auto vp = tk.get("VOLPAN");
       c.gain = vp ? numAt(vp, 1, 1.0) : 1.0;
+      auto cm = tk.get("CHANMODE");
+      if (!cm) cm = t0.get("CHANMODE");
+      c.chanmode = cm ? int(numAt(cm, 1)) : 0;
       auto mu = t0.get("MUTE");
       c.muted = mu && numAt(mu, 1) == 1;
       if (auto pr = tk.get("PLAYRATE")) {
@@ -538,7 +603,7 @@ Session parseRpp(const std::string &text, const std::string &path) {
         if (sp->exists && sp->isWav) readWav(*sp);
       }
       c.source = sp;
-      if (sp->channels) tr.channels = std::max(tr.channels, sp->channels);
+      if (sp->channels) tr.channels = std::max(tr.channels, c.channels());
       tr.clips.push_back(c);
     }
     std::stable_sort(tr.clips.begin(), tr.clips.end(), [](const Clip &a, const Clip &b) { return a.position < b.position; });
@@ -557,6 +622,26 @@ Session loadRpp(const std::string &path) {
 }
 
 // ------------------------------------------------------------------ non-audio sorting
+std::vector<int> Clip::chanmap() const {
+  int n = (source && source->channels) ? source->channels : 1;
+  int m = chanmode;
+  std::vector<int> r;
+  if (n == 1 || m == 0 || m < 0) {
+    for (int i = 0; i < n; i++) r.push_back(i);
+  } else if (m == 1) {
+    r = {1, 0};
+    for (int i = 2; i < n; i++) r.push_back(i);
+  } else if (m == 2) {
+    r = {-1};
+  } else if (m < 67) {
+    r = {std::min(m - 3, n - 1)};
+  } else {
+    int a = std::min(m - 67, n - 1);
+    r = {a, std::min(a + 1, n - 1)};
+  }
+  return r;
+}
+
 std::string sortNonAudio(const std::string &text, std::vector<std::pair<std::string, int>> *moved) {
   static const char *order[] = {"VIDEO", "MIDI", "NOTES", "SUBPROJECT", "GENERATOR", "OTHER"};
   static const std::map<std::string, std::string> trackName = {

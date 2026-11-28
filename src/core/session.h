@@ -46,13 +46,30 @@ struct Clip {
   int takes = 1;
   bool muted = false;
   std::string color;  // "#RRGGBB", item color else the track's
+  int chanmode = 0;   // REAPER take channel mode (I_CHANMODE)
   std::shared_ptr<Source> source;
+  // the source channels the take plays, in order; -1 = mono downmix of all channels.
+  // REAPER: 0 normal, 1 reverse stereo, 2 mono (downmix), 3.. mono of channel n-3, 67.. stereo pair from n-67
+  std::vector<int> chanmap() const;
+  int channels() const { return (int)chanmap().size(); }
   double end() const { return position + length; }
   bool plays() const { return !muted && source && source->exists && source->frames > 0; }
 };
 
+struct EnvPoint {
+  double time = 0, value = 0;
+  int shape = 0;  // 0 linear, 1 square, others: curves (treated as linear)
+};
+
 struct Track {
   std::string name;
+  double volume = 1.0;               // fader, linear (VOLPAN)
+  double pan = 0.0;                  // -1 left .. +1 right (VOLPAN)
+  double folderGain = 1.0;           // product of the folder faders above
+  bool folderAutomation = false;     // a folder above has volume or pan automation (not carried)
+  std::vector<std::pair<std::string, double>> folderPans;  // non-center folder pans (no equivalent)
+  std::vector<EnvPoint> volEnv;      // active volume envelope (amplitude)
+  std::vector<EnvPoint> panEnv;      // active pan envelope, -1 left .. +1 right
   int index = 0;
   std::vector<Clip> clips;
   int channels = 1;

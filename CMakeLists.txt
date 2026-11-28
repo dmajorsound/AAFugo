@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.18)
-project(AAFUGO VERSION 0.1.0 LANGUAGES C CXX)
+project(AAFUGO VERSION 0.2.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -12,7 +12,7 @@ endif()
 add_library(aafugo_core STATIC
   src/core/session.cpp
   src/core/zip.cpp
-  src/core/dawproject.cpp)
+  src/core/dawproject.cpp src/core/aaf.cpp)
 if(WIN32)
   target_compile_definitions(aafugo_core PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
 endif()

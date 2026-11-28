@@ -2,7 +2,7 @@
 // Copyright (C) 2026 dmajorsound. Licensed under the GNU GPL v2 or later.
 //
 // aafugo-cli: the export without REAPER, for testing.
-//   aafugo-cli <session.rpp> <out dir> [dawproject]
+//   aafugo-cli <session.rpp> <out dir> [dawproject|aaf|aaf-pt]
 // Prints the Pre-Flight list, writes <name>_sorted.rpp (non-audio sorted out) and the export.
 
 #include <cstdio>
@@ -10,12 +10,13 @@
 #include <sstream>
 #include <string>
 
+#include "../core/aaf.h"
 #include "../core/dawproject.h"
 #include "../core/session.h"
 
 int main(int argc, char **argv) {
   if (argc < 3) {
-    std::fprintf(stderr, "usage: aafugo-cli <session.rpp> <out dir> [dawproject]\n");
+    std::fprintf(stderr, "usage: aafugo-cli <session.rpp> <out dir> [dawproject|aaf|aaf-pt]\n");
     return 2;
   }
   std::string rpp = argv[1], out = argv[2];
@@ -43,6 +44,20 @@ int main(int argc, char **argv) {
       }
       std::printf("wrote %s  clips %d, fades %d, gains %d, tracks %d, folders %d, plugins %d (skipped %d)\n", p.c_str(), r.clips,
                   r.fades, r.gains, r.tracks, r.folders, r.plugins, r.pluginsSkipped);
+    } else if (target == "aaf" || target == "aaf-pt") {
+      bool pt = target == "aaf-pt";
+      std::string p = out + "/" + s.name + (pt ? "_ProTools.aaf" : "_Nuendo-Cubase.aaf");
+      aafugo::AafOptions o;
+      if (pt) o.nameLimit = 31;
+      auto r = aafugo::writeAaf(s, p, o);
+      if (!r.ok) {
+        std::fprintf(stderr, "error: %s\n", r.error.c_str());
+        return 1;
+      }
+      std::printf("wrote %s (%lld bytes)  tracks %d, clips %d, fades %d, crossfades %d, gains %d, pans %d, track gains %d, "
+                  "pan automation %d, volume automation %d, renamed %d\n",
+                  p.c_str(), r.bytes, r.tracks, r.clips, r.fades, r.crossfades, r.gains, r.pans, r.trackGains, r.panAutomation,
+                  r.volumeAutomation, r.renamed);
     } else {
       std::fprintf(stderr, "unknown target %s\n", target.c_str());
       return 2;

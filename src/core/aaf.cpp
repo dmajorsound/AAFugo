@@ -1,0 +1,1103 @@
+// AAF writer: a compound file (CFB v3) holding the AAF object tree.
+// Layout and byte formats follow pyaaf2's output, which Nuendo 13 and OLAAF read (see aaf.h).
+
+#include "aaf.h"
+
+#include <algorithm>
+#include <cctype>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <ctime>
+#include <fstream>
+#include <map>
+#include <memory>
+#include <random>
+#include <set>
+
+namespace aafugo {
+
+namespace {
+
+#include "aaf_template.inc"
+
+typedef std::string Bytes;
+
+// ------------------------------------------------------------------ little helpers
+
+void put8(Bytes &b, unsigned v) { b.push_back((char)(v & 255)); }
+void put16(Bytes &b, unsigned v) {
+  put8(b, v);
+  put8(b, v >> 8);
+}
+void put32(Bytes &b, uint32_t v) {
+  put16(b, v & 0xFFFF);
+  put16(b, v >> 16);
+}
+void put64(Bytes &b, uint64_t v) {
+  put32(b, (uint32_t)v);
+  put32(b, (uint32_t)(v >> 32));
+}
+Bytes u32(uint32_t v) {
+  Bytes b;
+  put32(b, v);
+  return b;
+}
+Bytes i64(long long v) {
+  Bytes b;
+  put64(b, (uint64_t)v);
+  return b;
+}
+Bytes u16(unsigned v) {
+  Bytes b;
+  put16(b, v);
+  return b;
+}
+
+Bytes hex(const char *h) {
+  Bytes b;
+  for (size_t i = 0; h[i] && h[i + 1]; i += 2) {
+    unsigned v = 0;
+    sscanf(h + i, "%2x", &v);
+    b.push_back((char)v);
+  }
+  return b;
+}
+
+// UTF-8 -> UTF-16LE, without the terminator
+Bytes utf16(const std::string &s) {
+  Bytes b;
+  for (size_t i = 0; i < s.size();) {
+    unsigned char c = (unsigned char)s[i];
+    uint32_t cp;
+    int n;
+    if (c < 0x80) cp = c, n = 1;
+    else if ((c >> 5) == 6) cp = c & 0x1F, n = 2;
+    else if ((c >> 4) == 14) cp = c & 0x0F, n = 3;
+    else cp = c & 0x07, n = 4;
+    for (int k = 1; k < n && i + k < s.size(); k++) cp = (cp << 6) | ((unsigned char)s[i + k] & 0x3F);
+    i += n;
+    if (cp >= 0x10000) {
+      cp -= 0x10000;
+      put16(b, 0xD800 | (cp >> 10));
+      put16(b, 0xDC00 | (cp & 0x3FF));
+    } else {
+      put16(b, cp);
+    }
+  }
+  return b;
+}
+Bytes utf16z(const std::string &s) { return utf16(s) + std::string(2, '\0'); }
+
+// a class id / AUID string "0d010101-0101-3500-060e-2b3402060101" as stored (GUID, little-endian fields)
+Bytes auid(const char *s) {
+  unsigned d1, d2, d3, a, b, c, d, e, f, g, h;
+  sscanf(s, "%8x-%4x-%4x-%2x%2x-%2x%2x%2x%2x%2x%2x", &d1, &d2, &d3, &a, &b, &c, &d, &e, &f, &g, &h);
+  Bytes r;
+  put32(r, d1);
+  put16(r, d2);
+  put16(r, d3);
+  for (unsigned v : {a, b, c, d, e, f, g, h}) put8(r, v);
+  return r;
+}
+
+Bytes cls(const char *code) {  // "3500" -> AAF class id 0d010101-0101-3500-060e-2b3402060101
+  char s[64];
+  snprintf(s, sizeof s, "0d010101-0101-%s-060e-2b3402060101", code);
+  return auid(s);
+}
+
+// AAF timestamp: year u16, month, day, hour, minute, second, 1/250 s
+Bytes timestamp() {
+  std::time_t t = std::time(nullptr);
+  std::tm tm{};
+#ifdef _WIN32
+  gmtime_s(&tm, &t);
+#else
+  gmtime_r(&t, &tm);
+#endif
+  Bytes b;
+  put16(b, tm.tm_year + 1900);
+  put8(b, tm.tm_mon + 1);
+  put8(b, tm.tm_mday);
+  put8(b, tm.tm_hour);
+  put8(b, tm.tm_min);
+  put8(b, tm.tm_sec);
+  put8(b, 0);
+  return b;
+}
+
+Bytes rational(long num, long den) { return u32((uint32_t)num) + u32((uint32_t)den); }
+
+// a float as an AAF Rational
+Bytes rationalOf(double v) {
+  const long den = 1000000;
+  return rational(std::lround(v * den), den);
+}
+
+// indirect values: byte order 'L', the type's AUID, the value
+Bytes indirectRational(double v) { return Bytes("\x4c", 1) + hex("0001010300000000060e2b3401040101") + rationalOf(v); }
+Bytes indirectString(const std::string &s) { return Bytes("\x4c", 1) + hex("0002100100000000060e2b3401040101") + utf16z(s); }
+
+// weak references into the dictionary: tag (row of the "referenced properties" table), key pid 0x1b01, AUID
+enum WeakTag { TAG_DATADEF = 2, TAG_PARAMDEF = 3, TAG_OPDEF = 4, TAG_INTERP = 5, TAG_CONTAINER = 6 };
+Bytes weak(WeakTag tag, const Bytes &key) {
+  Bytes b;
+  put16(b, tag);
+  put16(b, 0x1b01);
+  put8(b, 16);
+  return b + key;
+}
+
+const Bytes &DD_SOUND() { static Bytes b = hex("0202030100020000060e2b3404010101"); return b; }
+const Bytes &DD_TIMECODE() { static Bytes b = hex("0102030100010000060e2b3404010101"); return b; }
+const Bytes &OP_DISSOLVE() { static Bytes b = hex("41ea3b0c05fcd2118a290050040ef7d2"); return b; }
+const Bytes &OP_GAIN() { static Bytes b = hex("94a82e9d6809d3118a380050040ef7d2"); return b; }
+const Bytes &OP_PAN() { static Bytes b = hex("93a82e9d6809d3118a380050040ef7d2"); return b; }
+const Bytes &PD_AMPLITUDE() { static Bytes b = hex("212396e46722d3118a4c0050040ef7d2"); return b; }
+const Bytes &PD_PAN() { static Bytes b = hex("222396e46722d3118a4c0050040ef7d2"); return b; }
+const Bytes &INTERP_LINEAR() { static Bytes b = hex("a4856c5bde0ed31180a9006008143e6f"); return b; }
+const Bytes &CONTAINER_AAF() { static Bytes b = hex("71b51343bad8d211809b006008143e6f"); return b; }
+const Bytes &USAGE_TOPLEVEL() { static Bytes b = hex("0201010d01010007060e2b3404010101"); return b; }
+
+std::mt19937_64 &rng() {
+  static std::mt19937_64 r((uint64_t)std::chrono::high_resolution_clock::now().time_since_epoch().count());
+  return r;
+}
+// SMPTE UMID: fixed label + 16 random bytes (a version 4 UUID)
+Bytes newMobId() {
+  Bytes b = hex("060a2b340101010501010f2013000000");
+  for (int i = 0; i < 16; i++) b.push_back((char)(rng()() & 255));
+  b[16 + 6] = (char)((b[16 + 6] & 0x0F) | 0x40);
+  b[16 + 8] = (char)((b[16 + 8] & 0x3F) | 0x80);
+  return b;
+}
+
+// storage names as pyaaf2 / the AAF SDK shorten them (32 characters with the "-pid" suffix)
+std::string squeeze(const std::string &name, size_t size) {
+  if (name.size() <= size) return name;
+  size_t half = size / 2;
+  std::string r;
+  for (size_t i = 0; i < size; i++) {
+    if (i < half) r += name[i];
+    else if (i == half) r += '-';
+    else r += name[name.size() - (size - i)];
+  }
+  return r;
+}
+std::string mangle(const std::string &name, unsigned pid, size_t size) {
+  char p[16];
+  snprintf(p, sizeof p, "%x", pid);
+  size_t maxSize = size - strlen(p) - 2;
+  return squeeze(name, maxSize) + "-" + p;
+}
+
+// ------------------------------------------------------------------ compound file (CFB v3, 512-byte sectors)
+
+const uint32_t FREESECT = 0xFFFFFFFF, ENDOFCHAIN = 0xFFFFFFFE, FATSECT = 0xFFFFFFFD, DIFSECT = 0xFFFFFFFC,
+               NOSTREAM = 0xFFFFFFFF;
+
+struct CfbNode {
+  std::string name;  // ASCII
+  bool dir = false;
+  Bytes clsid = Bytes(16, '\0');
+  Bytes data;          // in-memory stream
+  std::string file;    // or a stream read from a file
+  uint64_t fileOff = 0;
+  uint64_t size = 0;
+  std::vector<int> kids;
+  uint32_t left = NOSTREAM, right = NOSTREAM, child = NOSTREAM;
+  bool red = false;
+  uint32_t start = ENDOFCHAIN;
+  bool mini = false;
+};
+
+class Cfb {
+ public:
+  std::vector<CfbNode> n;
+  Cfb() {
+    n.emplace_back();
+    n[0].name = "Root Entry";
+    n[0].dir = true;
+  }
+  int addDir(int parent, const std::string &name, const Bytes &clsid) {
+    CfbNode d;
+    d.name = name;
+    d.dir = true;
+    d.clsid = clsid;
+    n.push_back(d);
+    n[parent].kids.push_back((int)n.size() - 1);
+    return (int)n.size() - 1;
+  }
+  int addStream(int parent, const std::string &name, const Bytes &data) {
+    CfbNode s;
+    s.name = name;
+    s.data = data;
+    s.size = data.size();
+    n.push_back(s);
+    n[parent].kids.push_back((int)n.size() - 1);
+    return (int)n.size() - 1;
+  }
+  int addFileStream(int parent, const std::string &name, const std::string &file, uint64_t off, uint64_t size) {
+    CfbNode s;
+    s.name = name;
+    s.file = file;
+    s.fileOff = off;
+    s.size = size;
+    n.push_back(s);
+    n[parent].kids.push_back((int)n.size() - 1);
+    return (int)n.size() - 1;
+  }
+  bool write(const std::string &path, std::string *err, long long *bytes);
+
+ private:
+  static bool less(const std::string &a, const std::string &b) {
+    if (a.size() != b.size()) return a.size() < b.size();
+    for (size_t i = 0; i < a.size(); i++) {
+      int x = toupper((unsigned char)a[i]), y = toupper((unsigned char)b[i]);
+      if (x != y) return x < y;
+    }
+    return false;
+  }
+  // a balanced binary tree of a storage's children; the deepest level red when the tree isn't full
+  uint32_t build(std::vector<int> &v, int lo, int hi, int depth, int full) {
+    if (lo > hi) return NOSTREAM;
+    int mid = (lo + hi + 1) / 2;
+    CfbNode &m = n[v[mid]];
+    m.left = build(v, lo, mid - 1, depth + 1, full);
+    m.right = build(v, mid + 1, hi, depth + 1, full);
+    m.red = depth == full;
+    return (uint32_t)v[mid];
+  }
+};
+
+bool Cfb::write(const std::string &path, std::string *err, long long *bytes) {
+  const uint32_t SS = 512, MS = 64, CUTOFF = 4096;
+  // directory trees
+  for (auto &d : n) {
+    if (!d.dir) continue;
+    std::vector<int> k = d.kids;
+    std::sort(k.begin(), k.end(), [&](int a, int b) { return less(n[a].name, n[b].name); });
+    int cnt = (int)k.size();
+    int full = 0;  // levels that are complete
+    while ((1 << (full + 1)) - 1 <= cnt) full++;
+    // a perfect tree (cnt == 2^full - 1) has no extra level: nothing red
+    int redDepth = ((1 << full) - 1 == cnt) ? -1 : full;
+    d.child = build(k, 0, cnt - 1, 0, redDepth);
+  }
+  // mini stream
+  Bytes miniStream;
+  std::vector<uint32_t> miniFat;
+  for (size_t i = 1; i < n.size(); i++) {
+    CfbNode &s = n[i];
+    if (s.dir || s.size == 0) {
+      s.start = s.dir ? 0 : ENDOFCHAIN;
+      continue;
+    }
+    if (s.size < CUTOFF && s.file.empty()) {
+      s.mini = true;
+      uint32_t first = (uint32_t)miniFat.size();
+      uint32_t cnt = (uint32_t)((s.size + MS - 1) / MS);
+      for (uint32_t k = 0; k < cnt; k++) miniFat.push_back(k + 1 < cnt ? first + k + 1 : ENDOFCHAIN);
+      s.start = first;
+      miniStream += s.data;
+      miniStream.append((size_t)(cnt * MS - s.size), '\0');
+    }
+  }
+  auto secs = [&](uint64_t b) { return (uint32_t)((b + SS - 1) / SS); };
+  uint32_t dirSecs = secs(n.size() * 128);
+  uint32_t mfSecs = secs(miniFat.size() * 4);
+  uint32_t msSecs = secs(miniStream.size());
+  uint64_t body = dirSecs + mfSecs + msSecs;
+  for (size_t i = 1; i < n.size(); i++)
+    if (!n[i].dir && !n[i].mini && n[i].size) body += secs(n[i].size);
+  uint32_t F = 1, D = 0;
+  while (true) {
+    D = F > 109 ? (F - 109 + 126) / 127 : 0;
+    if ((uint64_t)F * 128 >= body + F + D) break;
+    F++;
+  }
+  std::vector<uint32_t> fat((size_t)F * 128, FREESECT);
+  uint32_t next = 0;
+  auto chain = [&](uint32_t count) {
+    uint32_t first = next;
+    for (uint32_t k = 0; k < count; k++) fat[next + k] = k + 1 < count ? next + k + 1 : ENDOFCHAIN;
+    next += count;
+    return count ? first : ENDOFCHAIN;
+  };
+  uint32_t dirStart = chain(dirSecs);
+  uint32_t mfStart = chain(mfSecs);
+  uint32_t msStart = chain(msSecs);
+  n[0].start = msSecs ? msStart : ENDOFCHAIN;
+  n[0].size = miniStream.size();
+  for (size_t i = 1; i < n.size(); i++)
+    if (!n[i].dir && !n[i].mini && n[i].size) n[i].start = chain(secs(n[i].size));
+  uint32_t fatStart = next;
+  for (uint32_t k = 0; k < F; k++) fat[next++] = FATSECT;
+  uint32_t difStart = D ? next : ENDOFCHAIN;
+  for (uint32_t k = 0; k < D; k++) fat[next++] = DIFSECT;
+
+  FILE *fo = fopen(path.c_str(), "wb");
+  if (!fo) {
+    if (err) *err = "can't write " + path;
+    return false;
+  }
+  auto pad = [&](uint64_t size) {
+    static const char z[512] = {0};
+    uint64_t r = size % SS;
+    if (r) fwrite(z, 1, (size_t)(SS - r), fo);
+  };
+  // header
+  Bytes h = hex("d0cf11e0a1b11ae1") + Bytes(16, '\0');
+  put16(h, 0x3E);
+  put16(h, 3);
+  put16(h, 0xFFFE);
+  put16(h, 9);
+  put16(h, 6);
+  h += Bytes(6, '\0');
+  put32(h, 0);  // directory sectors (v3: 0)
+  put32(h, F);
+  put32(h, dirStart);
+  put32(h, 0);
+  put32(h, CUTOFF);
+  put32(h, mfSecs ? mfStart : ENDOFCHAIN);
+  put32(h, mfSecs);
+  put32(h, difStart);
+  put32(h, D);
+  for (uint32_t k = 0; k < 109; k++) put32(h, k < F ? fatStart + k : FREESECT);
+  fwrite(h.data(), 1, h.size(), fo);
+  // directory
+  Bytes dirb;
+  for (size_t i = 0; i < n.size(); i++) {
+    CfbNode &e = n[i];
+    Bytes nm = utf16(e.name);
+    if (nm.size() > 62) nm.resize(62);
+    Bytes ent = nm + Bytes(64 - nm.size(), '\0');
+    put16(ent, (unsigned)(nm.size() + 2));
+    put8(ent, i == 0 ? 5 : (e.dir ? 1 : 2));
+    put8(ent, e.red ? 0 : 1);
+    put32(ent, i == 0 ? NOSTREAM : e.left);
+    put32(ent, i == 0 ? NOSTREAM : e.right);
+    put32(ent, e.dir || i == 0 ? e.child : NOSTREAM);
+    ent += e.clsid;
+    put32(ent, 0);
+    put64(ent, 0);
+    put64(ent, 0);
+    put32(ent, e.dir && i != 0 ? 0 : e.start);
+    put64(ent, e.dir && i != 0 ? 0 : e.size);
+    dirb += ent;
+  }
+  while (dirb.size() < (size_t)dirSecs * SS) {
+    Bytes ent(64, '\0');
+    put16(ent, 0);
+    put8(ent, 0);
+    put8(ent, 1);
+    put32(ent, NOSTREAM);
+    put32(ent, NOSTREAM);
+    put32(ent, NOSTREAM);
+    ent += Bytes(16 + 4 + 16, '\0');
+    put32(ent, 0);
+    put64(ent, 0);
+    dirb += ent;
+  }
+  fwrite(dirb.data(), 1, dirb.size(), fo);
+  // mini FAT, mini stream
+  Bytes mf;
+  for (uint32_t v : miniFat) put32(mf, v);
+  while (mf.size() < (size_t)mfSecs * SS) put32(mf, FREESECT);
+  fwrite(mf.data(), 1, mf.size(), fo);
+  fwrite(miniStream.data(), 1, miniStream.size(), fo);
+  pad(miniStream.size());
+  // big streams
+  std::vector<char> buf(1 << 20);
+  for (size_t i = 1; i < n.size(); i++) {
+    CfbNode &s = n[i];
+    if (s.dir || s.mini || !s.size) continue;
+    if (s.file.empty()) {
+      fwrite(s.data.data(), 1, s.data.size(), fo);
+    } else {
+      FILE *fi = fopen(s.file.c_str(), "rb");
+      if (!fi) {
+        fclose(fo);
+        if (err) *err = "can't read " + s.file;
+        return false;
+      }
+#ifdef _WIN32
+      _fseeki64(fi, (long long)s.fileOff, SEEK_SET);
+#else
+      fseeko(fi, (off_t)s.fileOff, SEEK_SET);
+#endif
+      uint64_t left = s.size;
+      while (left) {
+        size_t want = (size_t)std::min<uint64_t>(left, buf.size());
+        size_t got = fread(buf.data(), 1, want, fi);
+        if (got < want) std::memset(buf.data() + got, 0, want - got);  // a short file: zeros
+        fwrite(buf.data(), 1, want, fo);
+        left -= want;
+        if (!got) {
+          while (left) {
+            size_t w = (size_t)std::min<uint64_t>(left, buf.size());
+            std::memset(buf.data(), 0, w);
+            fwrite(buf.data(), 1, w, fo);
+            left -= w;
+          }
+        }
+      }
+      fclose(fi);
+    }
+    pad(s.size);
+  }
+  // FAT, DIFAT
+  Bytes fb;
+  for (uint32_t v : fat) put32(fb, v);
+  fwrite(fb.data(), 1, fb.size(), fo);
+  for (uint32_t k = 0; k < D; k++) {
+    Bytes db;
+    for (uint32_t j = 0; j < 127; j++) {
+      uint32_t idx = 109 + k * 127 + j;
+      put32(db, idx < F ? fatStart + idx : FREESECT);
+    }
+    put32(db, k + 1 < D ? difStart + k + 1 : ENDOFCHAIN);
+    fwrite(db.data(), 1, db.size(), fo);
+  }
+  bool ok = !ferror(fo);
+  long long total = 0;
+#ifdef _WIN32
+  total = _ftelli64(fo);
+#else
+  total = (long long)ftello(fo);
+#endif
+  fclose(fo);
+  if (bytes) *bytes = total;
+  if (!ok && err) *err = "write error (disk full?)";
+  return ok;
+}
+
+// ------------------------------------------------------------------ AAF objects
+
+struct Obj;
+struct Prop {
+  unsigned pid = 0, fmt = 0x82;
+  std::string name;  // property name, for storage names
+  int kind = 0;      // 0 data, 1 strong ref, 2 strong vector, 3 strong set, 4 data stream
+  Bytes data;
+  std::vector<Obj *> objs;
+  unsigned keyPid = 0, keySize = 0;
+  std::vector<Bytes> keys;
+  std::string file;
+  uint64_t off = 0, size = 0;
+};
+struct Obj {
+  Bytes clsid;
+  std::vector<Prop> props;
+  Obj &set(unsigned pid, const Bytes &v, unsigned fmt = 0x82) {
+    Prop p;
+    p.pid = pid;
+    p.fmt = fmt;
+    p.data = v;
+    props.push_back(p);
+    return *this;
+  }
+  Obj &ref(unsigned pid, const char *name, Obj *o) {
+    Prop p;
+    p.pid = pid;
+    p.fmt = 0x22;
+    p.name = name;
+    p.kind = 1;
+    p.objs.push_back(o);
+    props.push_back(p);
+    return *this;
+  }
+  Prop &vec(unsigned pid, const char *name) {
+    for (auto &p : props)
+      if (p.pid == pid) return p;
+    Prop p;
+    p.pid = pid;
+    p.fmt = 0x32;
+    p.name = name;
+    p.kind = 2;
+    props.push_back(p);
+    return props.back();
+  }
+  Prop &setOf(unsigned pid, const char *name, unsigned keyPid, unsigned keySize) {
+    for (auto &p : props)
+      if (p.pid == pid) return p;
+    Prop p;
+    p.pid = pid;
+    p.fmt = 0x3A;
+    p.name = name;
+    p.kind = 3;
+    p.keyPid = keyPid;
+    p.keySize = keySize;
+    props.push_back(p);
+    return props.back();
+  }
+  Obj &stream(unsigned pid, const char *name, const std::string &file, uint64_t off, uint64_t size) {
+    Prop p;
+    p.pid = pid;
+    p.fmt = 0x42;
+    p.name = name;
+    p.kind = 4;
+    p.file = file;
+    p.off = off;
+    p.size = size;
+    props.push_back(p);
+    return *this;
+  }
+};
+
+class Pool {
+ public:
+  Obj *make(const char *code) {
+    v.emplace_back(new Obj);
+    v.back()->clsid = cls(code);
+    return v.back().get();
+  }
+
+ private:
+  std::vector<std::unique_ptr<Obj>> v;
+};
+
+void serialize(Cfb &cfb, int dir, Obj *o) {
+  Bytes head, body;
+  put8(head, 0x4C);
+  put8(head, 32);
+  put16(head, (unsigned)o->props.size());
+  for (auto &p : o->props) {
+    if (p.kind == 1) {
+      std::string nm = mangle(p.name, p.pid, 32);
+      p.data = utf16z(nm);
+      int d = cfb.addDir(dir, nm, p.objs[0]->clsid);
+      serialize(cfb, d, p.objs[0]);
+    } else if (p.kind == 2 || p.kind == 3) {
+      std::string base = mangle(p.name, p.pid, 22);
+      p.data = utf16z(base);
+      Bytes idx;
+      put32(idx, (uint32_t)p.objs.size());
+      put32(idx, (uint32_t)p.objs.size());
+      put32(idx, 0xFFFFFFFF);
+      if (p.kind == 3) {
+        put16(idx, p.keyPid);
+        put8(idx, p.keySize);
+      }
+      for (size_t k = 0; k < p.objs.size(); k++) {
+        put32(idx, (uint32_t)k);
+        if (p.kind == 3) {
+          put32(idx, 1);
+          idx += p.keys[k];
+        }
+        char nm[64];
+        snprintf(nm, sizeof nm, "%s{%x}", base.c_str(), (unsigned)k);
+        int d = cfb.addDir(dir, nm, p.objs[k]->clsid);
+        serialize(cfb, d, p.objs[k]);
+      }
+      cfb.addStream(dir, base + " index", idx);
+    } else if (p.kind == 4) {
+      std::string nm = mangle(p.name, p.pid, 32);
+      p.data = Bytes("\x55", 1) + utf16z(nm);
+      cfb.addFileStream(dir, nm, p.file, p.off, p.size);
+    }
+    put16(head, p.pid);
+    put16(head, p.fmt);
+    put16(head, (unsigned)p.data.size());
+    body += p.data;
+  }
+  cfb.addStream(dir, "properties", head + body);
+}
+
+// ------------------------------------------------------------------ media
+
+struct WavData {
+  uint64_t off = 0, size = 0;
+  int channels = 0, bits = 0, rate = 0;
+};
+
+bool wavData(const std::string &path, WavData *w) {
+  FILE *f = fopen(path.c_str(), "rb");
+  if (!f) return false;
+  unsigned char h[12];
+  if (fread(h, 1, 12, f) != 12 || memcmp(h, "RIFF", 4) || memcmp(h + 8, "WAVE", 4)) {
+    fclose(f);
+    return false;
+  }
+  uint64_t pos = 12;
+  bool fmt = false;
+  while (true) {
+    unsigned char c[8];
+    if (fread(c, 1, 8, f) != 8) break;
+    uint32_t size = c[4] | (c[5] << 8) | (c[6] << 16) | ((uint32_t)c[7] << 24);
+    pos += 8;
+    if (!memcmp(c, "fmt ", 4)) {
+      unsigned char d[16];
+      if (fread(d, 1, 16, f) != 16) break;
+      w->channels = d[2] | (d[3] << 8);
+      w->rate = d[4] | (d[5] << 8) | (d[6] << 16) | (d[7] << 24);
+      w->bits = d[14] | (d[15] << 8);
+      fmt = true;
+#ifdef _WIN32
+      _fseeki64(f, (long long)(pos + size + (size & 1)), SEEK_SET);
+#else
+      fseeko(f, (off_t)(pos + size + (size & 1)), SEEK_SET);
+#endif
+    } else if (!memcmp(c, "data", 4)) {
+      w->off = pos;
+      w->size = size;
+      fclose(f);
+      return fmt;
+    } else {
+#ifdef _WIN32
+      _fseeki64(f, (long long)(pos + size + (size & 1)), SEEK_SET);
+#else
+      fseeko(f, (off_t)(pos + size + (size & 1)), SEEK_SET);
+#endif
+    }
+    pos += size + (size & 1);
+  }
+  fclose(f);
+  return false;
+}
+
+// one channel (or the average of all channels, ch = -1) of an interleaved PCM file as raw mono PCM
+bool extractChannel(const std::string &src, const WavData &w, int ch, const std::string &out) {
+  FILE *fi = fopen(src.c_str(), "rb");
+  if (!fi) return false;
+  FILE *fo = fopen(out.c_str(), "wb");
+  if (!fo) {
+    fclose(fi);
+    return false;
+  }
+#ifdef _WIN32
+  _fseeki64(fi, (long long)w.off, SEEK_SET);
+#else
+  fseeko(fi, (off_t)w.off, SEEK_SET);
+#endif
+  int nb = w.bits / 8, n = w.channels, frame = nb * n;
+  uint64_t frames = w.size / frame;
+  std::vector<unsigned char> in((size_t)frame * 65536), outb((size_t)nb * 65536);
+  while (frames) {
+    size_t cnt = (size_t)std::min<uint64_t>(frames, 65536);
+    size_t got = fread(in.data(), frame, cnt, fi);
+    if (!got) break;
+    for (size_t i = 0; i < got; i++) {
+      const unsigned char *fr = &in[i * frame];
+      unsigned char *o = &outb[i * nb];
+      if (ch >= 0) {
+        memcpy(o, fr + ch * nb, nb);
+      } else {
+        long long sum = 0;
+        for (int k = 0; k < n; k++) {
+          long long v = 0;
+          for (int b = 0; b < nb; b++) v |= (long long)fr[k * nb + b] << (8 * b);
+          if (nb > 1 && (v & (1LL << (8 * nb - 1)))) v -= 1LL << (8 * nb);
+          if (nb == 1) v -= 128;  // 8-bit WAV is unsigned
+          sum += v;
+        }
+        long long m = sum / n;
+        if (nb == 1) m += 128;
+        for (int b = 0; b < nb; b++) o[b] = (unsigned char)((m >> (8 * b)) & 255);
+      }
+    }
+    fwrite(outb.data(), nb, got, fo);
+    frames -= got;
+  }
+  bool ok = !ferror(fo);
+  fclose(fi);
+  fclose(fo);
+  return ok;
+}
+
+std::string baseName(const std::string &p) {
+  size_t s = p.find_last_of("/\\");
+  return s == std::string::npos ? p : p.substr(s + 1);
+}
+std::string stem(const std::string &p) {
+  std::string b = baseName(p);
+  size_t d = b.find_last_of('.');
+  return d == std::string::npos ? b : b.substr(0, d);
+}
+std::string dirName(const std::string &p) {
+  size_t s = p.find_last_of("/\\");
+  return s == std::string::npos ? "." : p.substr(0, s);
+}
+
+// ------------------------------------------------------------------ envelopes
+
+// REAPER envelope points -> (fraction 0..1 of the track, value), square points as steps
+std::vector<std::pair<double, double>> envPoints(std::vector<EnvPoint> pts, double total) {
+  std::sort(pts.begin(), pts.end(), [](const EnvPoint &a, const EnvPoint &b) { return a.time < b.time; });
+  auto at = [&](double t) {
+    if (t <= pts[0].time) return pts[0].value;
+    for (size_t i = 0; i + 1 < pts.size(); i++)
+      if (pts[i].time <= t && t <= pts[i + 1].time) {
+        if (pts[i].shape == 1 || pts[i + 1].time <= pts[i].time) return pts[i].value;
+        return pts[i].value + (pts[i + 1].value - pts[i].value) * (t - pts[i].time) / (pts[i + 1].time - pts[i].time);
+      }
+    return pts.back().value;
+  };
+  std::vector<std::pair<double, double>> out{{0.0, at(0.0)}};
+  for (size_t i = 0; i < pts.size(); i++) {
+    double t = pts[i].time;
+    if (t > 0 && t < total) {
+      if (i && pts[i - 1].shape == 1) out.push_back({(t - 1e-6) / total, pts[i - 1].value});
+      out.push_back({t / total, pts[i].value});
+    }
+  }
+  out.push_back({1.0, at(total)});
+  std::vector<std::pair<double, double>> d;
+  for (auto &x : out) {
+    if (!d.empty() && std::fabs(d.back().first - x.first) < 1e-12) d.back() = x;
+    else d.push_back(x);
+  }
+  return d;
+}
+
+}  // namespace
+
+// ------------------------------------------------------------------ the writer
+
+AafSummary writeAaf(const Session &s, const std::string &path, const AafOptions &opt) {
+  AafSummary sum;
+  const int sr = s.sampleRate > 0 ? s.sampleRate : 48000;
+  const int fps = std::max(1, (int)std::lround(s.fps));
+  std::string tmp = opt.tmpDir.empty() ? dirName(path) : opt.tmpDir;
+  std::vector<std::string> tmpFiles;
+  Pool pool;
+  Bytes now = timestamp();
+
+  Obj *content = pool.make("1800");
+  Prop *mobs = &content->setOf(0x1901, "Mobs", 0x4401, 32);
+  // EssenceData after Mobs, as pyaaf2 writes them
+  auto addMob = [&](Obj *m, const Bytes &id) {
+    mobs = &content->setOf(0x1901, "Mobs", 0x4401, 32);
+    mobs->objs.push_back(m);
+    mobs->keys.push_back(id);
+  };
+  auto addEssence = [&](Obj *e, const Bytes &id) {
+    Prop &es = content->setOf(0x1902, "EssenceData", 0x2701, 32);
+    es.objs.push_back(e);
+    es.keys.push_back(id);
+  };
+  auto mobProps = [&](Obj *m, const std::string &name, const Bytes &id) {
+    m->set(0x4402, utf16z(name)).set(0x4401, id).set(0x4405, now).set(0x4404, now);
+  };
+  auto slot = [&](Obj *m, unsigned slotId, const std::string &name, long rate, Obj *seg, unsigned phys) {
+    Obj *sl = pool.make("3b00");
+    sl->set(0x4801, u32(slotId)).set(0x4802, utf16z(name)).set(0x4b02, i64(0)).set(0x4b01, rational(rate, 1));
+    sl->ref(0x4803, "Segment", seg);
+    sl->set(0x4804, u32(phys));
+    m->vec(0x4403, "Slots").objs.push_back(sl);
+    return sl;
+  };
+  auto sourceClip = [&](long long length, const Bytes &mobId, unsigned slotId, long long start) {
+    Obj *c = pool.make("1100");
+    c->set(0x201, weak(TAG_DATADEF, DD_SOUND()), 0x02).set(0x202, i64(length));
+    c->set(0x1201, i64(start)).set(0x1101, mobId).set(0x1102, u32(slotId));
+    return c;
+  };
+  auto timecode = [&](long long start) {
+    Obj *t = pool.make("1400");
+    t->set(0x201, weak(TAG_DATADEF, DD_TIMECODE()), 0x02).set(0x202, i64((long long)fps * 3600 * 12));
+    t->set(0x1501, i64(start)).set(0x1502, u16((unsigned)fps)).set(0x1503, Bytes(1, '\0'));
+    return t;
+  };
+
+  // ---- media: one tape mob per source file (BWF timecode), one master + essence per channel
+  struct Tape {
+    Bytes id;
+  };
+  std::map<std::string, Tape> tapes;
+  std::map<std::pair<std::string, int>, Bytes> masters;  // (file, channel or -1) -> master mob id
+  auto masterFor = [&](const Source &src, int ch) -> Bytes {
+    auto key = std::make_pair(src.path, ch);
+    auto it = masters.find(key);
+    if (it != masters.end()) return it->second;
+    WavData w;
+    if (!wavData(src.path, &w) || (w.bits != 16 && w.bits != 24 && w.bits != 32 && w.bits != 8)) return Bytes();
+    long long frames = (long long)(w.size / (uint64_t)((w.bits / 8) * w.channels));
+    std::string base = baseName(src.path);
+    Tape &tp = tapes[src.path];
+    if (tp.id.empty()) {
+      tp.id = newMobId();
+      Obj *tape = pool.make("3700");
+      mobProps(tape, stem(src.path), tp.id);
+      Obj *empty = sourceClip((long long)src.timeRef + frames + (long long)sr * 3600, Bytes(32, '\0'), 0, 0);
+      slot(tape, 1, "", sr, empty, 1);
+      slot(tape, 2, "", fps, timecode(0), 2);
+      tape->ref(0x4701, "EssenceDescription", pool.make("2e00"));
+      addMob(tape, tp.id);
+    }
+    // the channel's PCM: the file itself when mono, else one channel staged as raw PCM
+    std::string file = src.path;
+    uint64_t off = w.off, size = (uint64_t)frames * (w.bits / 8) * w.channels;
+    if (w.channels > 1 || ch < 0) {
+      char nm[64];
+      snprintf(nm, sizeof nm, ".aafugo_%zu_%d.pcm", tmpFiles.size(), ch);
+      file = tmp + "/" + nm;
+      if (!extractChannel(src.path, w, ch, file)) return Bytes();
+      tmpFiles.push_back(file);
+      off = 0;
+      size = (uint64_t)frames * (w.bits / 8);
+    }
+    std::string name = base;
+    if (ch < 0) name = stem(src.path) + ".mono";
+    else if (w.channels == 2) name = stem(src.path) + (ch == 0 ? ".L" : ".R");
+    else if (w.channels > 2) name = stem(src.path) + "." + std::to_string(ch + 1);
+    Bytes srcId = newMobId(), mmId = newMobId();
+    Obj *sm = pool.make("3700");
+    mobProps(sm, name + ".PHYS", srcId);
+    slot(sm, 1, "", sr, sourceClip(frames, tp.id, 1, (long long)src.timeRef), 1);
+    Obj *desc = pool.make("4800");
+    int nb = w.bits / 8;
+    desc->set(0x3d07, u32(1)).set(0x3d0a, u16((unsigned)nb)).set(0x3001, rational(w.rate, 1));
+    desc->set(0x3d09, u32((uint32_t)(w.rate * nb))).set(0x3d01, u32((uint32_t)w.bits)).set(0x3d03, rational(w.rate, 1));
+    desc->set(0x3002, i64(frames)).set(0x3004, weak(TAG_CONTAINER, CONTAINER_AAF()), 0x02);
+    sm->ref(0x4701, "EssenceDescription", desc);
+    addMob(sm, srcId);
+    Obj *mm = pool.make("3600");
+    mobProps(mm, name, mmId);
+    slot(mm, 1, "", sr, sourceClip(frames, srcId, 1, 0), 1);
+    addMob(mm, mmId);
+    Obj *ed = pool.make("2300");
+    ed->set(0x2701, srcId);
+    ed->stream(0x2702, "Data", file, off, size);
+    addEssence(ed, srcId);
+    masters[key] = mmId;
+    return mmId;
+  };
+
+  // ---- the composition
+  Bytes compId = newMobId();
+  Obj *comp = pool.make("3500");
+  mobProps(comp, s.name, compId);
+  comp->set(0x4408, USAGE_TOPLEVEL());
+  if (opt.comments) {
+    auto comment = [&](const std::string &k, const std::string &v) {
+      Obj *t = pool.make("3f00");
+      t->set(0x5001, utf16z(k.substr(0, 64))).set(0x5003, indirectString(v));
+      comp->vec(0x4406, "UserComments").objs.push_back(t);
+    };
+    char b[160];
+    snprintf(b, sizeof b, "Exported from REAPER with AAFUGO. Start %s, %d Hz, %g fps.", s.tc(0).c_str(), sr, s.fps);
+    comment("AAFUGO", b);
+    auto list = [](const std::vector<Plugin> &fx) {
+      std::string r;
+      for (auto &p : fx) r += (r.empty() ? "" : "; ") + p.name + (p.bypassed ? " (bypassed)" : "");
+      return r;
+    };
+    for (auto &t : s.tracks)
+      if (!t.fx.empty()) comment((t.isFolder ? "Folder " : "Track ") + t.name, list(t.fx));
+    if (!s.masterFx.empty()) comment("Master", list(s.masterFx));
+  }
+  slot(comp, 1, "TC1", fps, timecode(std::llround(s.offset * fps)), 1);
+  addMob(comp, compId);
+
+  // unique track names: Pro Tools renames duplicates on import, Nuendo shows them twice
+  std::map<std::string, int> seen;
+  std::vector<std::string> uname;
+  for (auto &t : s.tracks) {
+    int k = ++seen[t.name];
+    uname.push_back(k == 1 ? t.name : t.name + " (" + std::to_string(k) + ")");
+    if (k > 1) sum.renamed++;
+  }
+
+  auto transition = [&](long long len, long long cut) {
+    Obj *t = pool.make("1700");
+    t->set(0x201, weak(TAG_DATADEF, DD_SOUND()), 0x02).set(0x202, i64(len)).set(0x1802, i64(cut));
+    Obj *og = pool.make("0a00");
+    og->set(0x201, weak(TAG_DATADEF, DD_SOUND()), 0x02).set(0x202, i64(len)).set(0xb01, weak(TAG_OPDEF, OP_DISSOLVE()), 0x02);
+    t->ref(0x1801, "OperationGroup", og);
+    return t;
+  };
+  auto filler = [&](long long len) {
+    Obj *f = pool.make("0900");
+    f->set(0x201, weak(TAG_DATADEF, DD_SOUND()), 0x02).set(0x202, i64(len));
+    return f;
+  };
+  auto opGroup = [&](const Bytes &op, long long len, Obj *input) {
+    Obj *og = pool.make("0a00");
+    og->set(0x201, weak(TAG_DATADEF, DD_SOUND()), 0x02).set(0x202, i64(len)).set(0xb01, weak(TAG_OPDEF, op), 0x02);
+    og->vec(0xb02, "InputSegments").objs.push_back(input);
+    return og;
+  };
+  auto constant = [&](Obj *og, const Bytes &param, double v) {
+    Obj *c = pool.make("3d00");
+    c->set(0x4c01, param).set(0x4d01, indirectRational(v));
+    Prop &ps = og->setOf(0xb03, "Parameters", 0x1b01, 16);
+    ps.objs.push_back(c);
+    ps.keys.push_back(param);
+  };
+  auto varying = [&](Obj *og, const Bytes &param, const std::vector<std::pair<double, double>> &pts) {
+    Obj *v = pool.make("3e00");
+    v->set(0x4c01, param).set(0x4e01, weak(TAG_INTERP, INTERP_LINEAR()), 0x02);
+    for (auto &p : pts) {
+      Obj *cp = pool.make("1900");
+      cp->set(0x1a03, rationalOf(p.first)).set(0x1a02, indirectRational(p.second)).set(0x1a04, Bytes(1, '\x01'));
+      v->vec(0x4e02, "PointList").objs.push_back(cp);
+    }
+    Prop &ps = og->setOf(0xb03, "Parameters", 0x1b01, 16);
+    ps.objs.push_back(v);
+    ps.keys.push_back(param);
+  };
+
+  unsigned slotId = 1, phys = 1;
+  for (size_t ti = 0; ti < s.tracks.size(); ti++) {
+    const Track &tr = s.tracks[ti];
+    auto tl = lanes(tr, sr);
+    if (!tl.empty()) sum.tracks++;
+    for (size_t li = 0; li < tl.size(); li++) {
+      auto &clips = tl[li];
+      int nch = 1;
+      for (auto *c : clips) nch = std::max(nch, c->channels());
+      for (int ch = 0; ch < nch; ch++) {
+        std::string suffix = nch == 1 ? "" : (nch == 2 ? (ch ? ".R" : ".L") : "." + std::to_string(ch + 1));
+        std::string base = li == 0 ? uname[ti] : uname[ti] + " " + std::to_string(li + 1);
+        if (opt.nameLimit && (int)(base.size() + suffix.size()) > opt.nameLimit)
+          base = base.substr(0, opt.nameLimit - suffix.size());
+        Obj *seq = pool.make("0f00");
+        seq->set(0x201, weak(TAG_DATADEF, DD_SOUND()), 0x02);
+        Prop *comps = &seq->vec(0x1001, "Components");
+        long long cur = 0, prevLen = 0, total = 0;
+        const Clip *prev = nullptr;
+        auto push = [&](Obj *o, long long len, bool isTransition) {
+          comps = &seq->vec(0x1001, "Components");
+          comps->objs.push_back(o);
+          total += isTransition ? -len : len;
+        };
+        for (auto *c : clips) {
+          long long p = std::llround(c->position * sr), L = std::llround(c->length * sr);
+          long long ov = prev ? cur - p : 0;
+          if (ov > 0 && !opt.fades) {
+            p = cur;
+            ov = 0;
+          }
+          if (ov > 0) {
+            ov = std::min(std::min(ov, L), prevLen);
+            push(transition(ov, ov / 2), ov, true);
+            sum.crossfades++;
+          } else {
+            long long fo = (prev && opt.fades) ? std::min(std::llround(prev->fadeOut * sr), prevLen) : 0;
+            long long fi = opt.fades ? std::min(std::llround(c->fadeIn * sr), L) : 0;
+            long long gap = p - cur;
+            if (fo > 0) {
+              push(transition(fo, fo), fo, true);
+              sum.fades++;
+            }
+            if (gap + fo + fi > 0) push(filler(gap + fo + fi), gap + fo + fi, false);
+            if (fi > 0) {
+              push(transition(fi, 0), fi, true);
+              sum.fades++;
+            }
+          }
+          auto cmap = c->chanmap();
+          int srcch = cmap[std::min<size_t>(ch, cmap.size() - 1)];
+          Bytes mm = masterFor(*c->source, srcch);
+          long long start = std::llround(c->offset * sr);
+          Obj *seg;
+          if (mm.empty()) {
+            seg = filler(L);  // unreadable media: keep the timing
+          } else {
+            seg = sourceClip(L, mm, 1, start);
+            if (opt.gains && std::fabs(c->gain - 1.0) > 1e-6) {
+              Obj *og = opGroup(OP_GAIN(), L, seg);
+              constant(og, PD_AMPLITUDE(), c->gain);
+              seg = og;
+              sum.gains++;
+            }
+            sum.clips++;
+          }
+          push(seg, L, false);
+          cur = p + L;
+          prev = c;
+          prevLen = L;
+        }
+        if (opt.fades && prev && prev->fadeOut > 0) {
+          long long fo = std::min(std::llround(prev->fadeOut * sr), prevLen);
+          if (fo > 0) {
+            push(transition(fo, fo), fo, true);
+            push(filler(fo), fo, false);
+            sum.fades++;
+          }
+        }
+        seq->set(0x202, i64(total));
+
+        // track pan (inside) and level (outside)
+        Obj *node = seq;
+        double totalS = double(total) / sr;
+        if (nch == 2 || (nch == 1 && (!tr.panEnv.empty() || std::fabs(tr.pan) > 1e-6))) {
+          Obj *og = opGroup(OP_PAN(), total, node);
+          if (nch == 1 && !tr.panEnv.empty() && totalS > 0) {
+            auto pts = envPoints(tr.panEnv, totalS);
+            for (auto &x : pts) x.second = (std::max(-1.0, std::min(1.0, x.second)) + 1.0) / 2.0;
+            varying(og, PD_PAN(), pts);
+            sum.panAutomation++;
+          } else {
+            double pan = nch == 2 ? double(ch) : (std::max(-1.0, std::min(1.0, tr.pan)) + 1.0) / 2.0;
+            constant(og, PD_PAN(), pan);
+            sum.pans++;
+          }
+          node = og;
+        }
+        double fg = tr.folderGain;
+        if (!tr.volEnv.empty() && totalS > 0) {
+          Obj *og = opGroup(OP_GAIN(), total, node);
+          auto pts = envPoints(tr.volEnv, totalS);
+          for (auto &x : pts) x.second = std::max(0.0, x.second) * fg;
+          varying(og, PD_AMPLITUDE(), pts);
+          sum.volumeAutomation++;
+          node = og;
+        } else if (std::fabs(tr.volume * fg - 1.0) > 1e-6) {
+          Obj *og = opGroup(OP_GAIN(), total, node);
+          constant(og, PD_AMPLITUDE(), tr.volume * fg);
+          sum.trackGains++;
+          node = og;
+        }
+        slot(comp, ++slotId, base + suffix, sr, node, phys++);
+      }
+    }
+  }
+
+  // ---- the file: template (object model, dictionary, header) + our content
+  Cfb cfb;
+  std::map<std::string, int> dirs{{"/", 0}};
+  for (auto &e : kAafTemplate) {
+    std::string p = e.path;
+    Bytes clsid((const char *)kAafTemplateBlob + e.clsid, 16);
+    if (p == "/") {
+      cfb.n[0].clsid = clsid;
+      continue;
+    }
+    size_t sl = p.find_last_of('/');
+    std::string parent = sl == 0 ? "/" : p.substr(0, sl), name = p.substr(sl + 1);
+    int pd = dirs.count(parent) ? dirs[parent] : 0;
+    if (e.dir) {
+      dirs[p] = cfb.addDir(pd, name, clsid);
+    } else {
+      Bytes data((const char *)kAafTemplateBlob + e.off, e.len);
+      if (p == "/Header-2/properties") {
+        // LastModified (0x3b02) = now
+        unsigned cnt = (unsigned char)data[2] | ((unsigned char)data[3] << 8);
+        size_t off = 4 + 6 * cnt;
+        for (unsigned i = 0; i < cnt; i++) {
+          const unsigned char *en = (const unsigned char *)data.data() + 4 + 6 * i;
+          unsigned pid = en[0] | (en[1] << 8), len = en[4] | (en[5] << 8);
+          if (pid == 0x3b02 && len == 8) data.replace(off, 8, now);
+          off += len;
+        }
+      }
+      cfb.addStream(pd, name, data);
+    }
+  }
+  int hdr = dirs.count("/Header-2") ? dirs["/Header-2"] : 0;
+  int cs = cfb.addDir(hdr, "Content-3b03", content->clsid);
+  serialize(cfb, cs, content);
+
+  std::string err;
+  sum.ok = cfb.write(path, &err, &sum.bytes);
+  if (!sum.ok) sum.error = err;
+  for (auto &f : tmpFiles) std::remove(f.c_str());
+  return sum;
+}
+
+}  // namespace aafugo
