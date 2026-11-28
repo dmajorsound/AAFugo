@@ -5,6 +5,7 @@
 // the footer does (same code), and checks that it arrived whole.
 //   aafugo_update_test <release asset URL> <folder>
 
+#include <cstdlib>
 #include "../src/ext/update.h"
 
 #include <chrono>
@@ -41,5 +42,8 @@ int main(int argc, char **argv) {
     fclose(f);
   }
   printf("downloaded %s (%ld bytes)\n", path.c_str(), size);
-  return size > 500000 ? 0 : 1; // an installer, not an error page
+  // an installer, not an error page. AAFUGO's installers are small (the 0.1.0 .dmg is ~410 KB),
+  // so the floor is 200 KB unless a third argument sets it; GitHub's error pages are a few KB.
+  long long floorBytes = argc > 3 ? std::atoll(argv[3]) : 200000;
+  return size > floorBytes ? 0 : 1;
 }
