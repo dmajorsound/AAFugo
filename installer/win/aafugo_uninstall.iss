@@ -2,7 +2,7 @@
 [Setup]
 AppId=AAFUGO_Uninstaller
 AppName=AAFUGO Uninstaller
-AppVersion=0.2.0
+AppVersion=0.2.1
 AppPublisher=dmajorsound
 AppPublisherURL=https://dmajorsound.com
 DefaultDirName={userappdata}\REAPER\UserPlugins
@@ -11,7 +11,7 @@ DirExistsWarning=no
 DisableProgramGroupPage=yes
 DisableReadyPage=no
 PrivilegesRequired=lowest
-OutputBaseFilename=AAFUGO-0.2.0-win64-uninstall
+OutputBaseFilename=AAFUGO-0.2.1-win64-uninstall
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 Uninstallable=no

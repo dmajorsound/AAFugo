@@ -450,7 +450,7 @@ static HMENU g_updSub = nullptr; // the update entry's submenu, rebuilt each tim
 static int g_updPos = -1;        // its position in the Extensions menu (-1: not there)
 
 // the update entry, like the footer note in OLAAF:
-//   "AAFUGO 0.2 is out"  ·  "AAFUGO: downloading 0.2 … 42%"  ·  "AAFUGO 0.2 downloaded"  ·  "AAFUGO: download failed"
+//   "● 0.3 is out"  ·  "Downloading 0.3 … 42%"  ·  "● 0.3 downloaded"  ·  "● Download failed"  (last item of the AAFUGO menu)
 // with the right-click choices of the footer as its submenu
 static void updateMenuEntry(HMENU menu) {
   // find our entry by its submenu (other extensions may have added items around it)
@@ -471,11 +471,11 @@ static void updateMenuEntry(HMENU menu) {
   std::string dir = aafugo::updateFolder(), shortDir = dir.substr(dir.find_last_of("/\\") + 1);
   std::string label;
   if (dl == 1)
-    label = prog >= 0 ? "AAFUGO: downloading " + tag + " \xe2\x80\xa6 " + std::to_string((int)(prog * 100)) + "%"
-                      : "AAFUGO: downloading " + tag + " \xe2\x80\xa6";
-  else if (dl == 2) label = "\xe2\x97\x8f AAFUGO " + tag + " downloaded";
-  else if (dl == 3) label = "\xe2\x97\x8f AAFUGO: download failed";
-  else label = "\xe2\x97\x8f AAFUGO " + tag + " is out";
+    label = prog >= 0 ? "Downloading " + tag + " \xe2\x80\xa6 " + std::to_string((int)(prog * 100)) + "%"
+                      : "Downloading " + tag + " \xe2\x80\xa6";
+  else if (dl == 2) label = "\xe2\x97\x8f " + tag + " downloaded";
+  else if (dl == 3) label = "\xe2\x97\x8f Download failed";
+  else label = "\xe2\x97\x8f " + tag + " is out";
 
   HMENU sub = CreatePopupMenu();
   if (dl == 2) {
@@ -487,7 +487,7 @@ static void updateMenuEntry(HMENU menu) {
 #endif
     addGrey(sub, "Quit REAPER before you click Install");
   } else if (dl == 1) {
-    addGrey(sub, label.substr(8));
+    addGrey(sub, label);
   } else {
     if (dl == 3) {
       addItem(sub, g_cmdUpd, "Try again");
@@ -514,18 +514,82 @@ static void updateMenuEntry(HMENU menu) {
   g_updSub = sub;
 }
 
+// Extensions > dmajorsound > AAFUGO > ... . The "dmajorsound" submenu is shared with OLAAF and the
+// other dmajorsound extensions: each finds it by its exact name and only creates it when it's missing.
+static std::string menuText(HMENU menu, int pos, HMENU *sub) {
+  char buf[256] = {0};
+  MENUITEMINFO mi;
+  memset(&mi, 0, sizeof(mi));
+  mi.cbSize = sizeof(mi);
+  mi.fMask = MIIM_TYPE | MIIM_SUBMENU;
+  mi.dwTypeData = buf;
+  mi.cch = sizeof(buf) - 1;
+  if (!GetMenuItemInfo(menu, pos, TRUE, &mi)) return "";
+  if (sub) *sub = mi.hSubMenu;
+  return (mi.fType & MFT_SEPARATOR) ? "" : std::string(buf);
+}
+
+static void setMenuText(HMENU menu, int pos, const std::string &text) {
+  MENUITEMINFO mi;
+  memset(&mi, 0, sizeof(mi));
+  mi.cbSize = sizeof(mi);
+  mi.fMask = MIIM_TYPE;
+  mi.fType = MFT_STRING;
+  mi.dwTypeData = (char *)text.c_str();
+  SetMenuItemInfo(menu, pos, TRUE, &mi);
+}
+
+// same rule as OLAAF's findOrAddSubmenu: found by its exact name, else made on top
+static HMENU findOrAddSubmenu(HMENU parent, const char *name) {
+  for (int i = 0; i < GetMenuItemCount(parent); i++) {
+    HMENU sub = nullptr;
+    if (menuText(parent, i, &sub) == name && sub) return sub;
+  }
+  HMENU sub = CreatePopupMenu();
+  MENUITEMINFO mi;
+  memset(&mi, 0, sizeof(mi));
+  mi.cbSize = sizeof(mi);
+  mi.fMask = MIIM_TYPE | MIIM_SUBMENU;
+  mi.fType = MFT_STRING;
+  mi.hSubMenu = sub;
+  mi.dwTypeData = (char *)name;
+  InsertMenuItem(parent, 0, TRUE, &mi);  // on top: the extensions' own entries come before third-party submenus
+  return sub;
+}
+
+static HMENU g_dmMenu = nullptr, g_aafMenu = nullptr;
+
+// a dot on "AAFUGO" while a new version is out ("dmajorsound" keeps its exact name: the other
+// dmajorsound extensions find the shared submenu by it)
+static void markUpdate() {
+  if (updTag().empty() || !g_dmMenu || !g_aafMenu) return;
+  for (int i = 0; i < GetMenuItemCount(g_dmMenu); i++) {
+    HMENU sub = nullptr;
+    menuText(g_dmMenu, i, &sub);
+    if (sub == g_aafMenu) setMenuText(g_dmMenu, i, "AAFUGO  \xe2\x97\x8f");
+  }
+}
+
 static void menuHook(const char *menuId, void *menu, int flag) {
   if (!menu || strcmp(menuId, "Main extensions")) return;
+  HMENU ext = (HMENU)menu;
   if (flag == 0) {
-    if (g_cmdExportPT) addItem((HMENU)menu, g_cmdExportPT, "AAFUGO: Export AAF for Pro Tools...");
-    if (g_cmdExport) addItem((HMENU)menu, g_cmdExport, "AAFUGO: Export AAF for Nuendo / Cubase...");
-    if (g_cmdExportDP) addItem((HMENU)menu, g_cmdExportDP, "AAFUGO: Export DAWproject...");
-    if (g_cmdSort) addItem((HMENU)menu, g_cmdSort, "AAFUGO: Sort non-audio items onto their own tracks");
-    if (g_cmdManual) addItem((HMENU)menu, g_cmdManual, "AAFUGO: Read manual");
+    g_dmMenu = findOrAddSubmenu(ext, "dmajorsound");
+    g_aafMenu = findOrAddSubmenu(g_dmMenu, "AAFUGO");
+    if (g_cmdExportPT) addItem(g_aafMenu, g_cmdExportPT, "Export AAF for Pro Tools...");
+    if (g_cmdExport) addItem(g_aafMenu, g_cmdExport, "Export AAF for Nuendo / Cubase...");
+    if (g_cmdExportDP) addItem(g_aafMenu, g_cmdExportDP, "Export DAWproject...");
+    addSep(g_aafMenu);
+    if (g_cmdSort) addItem(g_aafMenu, g_cmdSort, "Sort non-audio items onto their own tracks");
+    addSep(g_aafMenu);
+    if (g_cmdManual) addItem(g_aafMenu, g_cmdManual, "Read manual");
     g_updPos = -1;
-    g_updSub = nullptr; // a new menu: nothing of ours in it yet
+    g_updSub = nullptr;  // a new menu: nothing of ours in it yet
   }
-  updateMenuEntry((HMENU)menu); // flag 1: the menu is about to open, show the update state as it is now
+  if (g_aafMenu) {
+    updateMenuEntry(g_aafMenu);  // the menu is about to open: the update state as it is now
+    markUpdate();
+  }
 }
 
 extern "C" REAPER_PLUGIN_DLL_EXPORT int REAPER_PLUGIN_ENTRYPOINT(REAPER_PLUGIN_HINSTANCE, reaper_plugin_info_t *rec) {

@@ -10,13 +10,13 @@
 
 AAFUGO hands a REAPER session to the mixer.
 
-**Beta 0.2** – actions in **Extensions**:
-- **AAFUGO: Export AAF for Pro Tools…** and **AAFUGO: Export AAF for Nuendo / Cubase…** – audio embedded, fades and crossfades, clip gain, track volume and pan including automation, BWF timecode, the item channel modes (mono, left, right, reverse). Stereo goes out as mono pairs NAME.L / NAME.R, the way Pro Tools and Nuendo exchange it. Plugins are listed as comments.
+**Beta 0.2.1** – everything is now in **Extensions › dmajorsound › AAFUGO** (shared with OLAAF):
+- **Export AAF for Pro Tools…** and **Export AAF for Nuendo / Cubase…** – audio embedded, fades and crossfades, clip gain, track volume and pan including automation, BWF timecode, the item channel modes (mono, left, right, reverse). Stereo goes out as mono pairs NAME.L / NAME.R, the way Pro Tools and Nuendo exchange it. Plugins are listed as comments.
 - Items with take FX, pitch or playrate can be rendered first (your session stays as it is).
-- **AAFUGO: Export DAWproject…** – Nuendo/Cubase 14+, Studio One, Bitwig, with folders, plugins and colors.
-- **AAFUGO: Sort non-audio items onto their own tracks** – MIDI, video and empty items go onto NON-AUDIO tracks (one undo step).
-- **AAFUGO: Read manual** – opens the online manual.
-- **Updates:** when a new version is out, the Extensions menu shows it and downloads and opens the installer.
+- **Export DAWproject…** – Nuendo/Cubase 14+, Studio One, Bitwig, with folders, plugins and colors.
+- **Sort non-audio items onto their own tracks** – MIDI, video and empty items go onto NON-AUDIO tracks (one undo step).
+- **Read manual** – opens the online manual.
+- **Updates:** when a new version is out, the AAFUGO menu shows it (with a dot) and downloads and opens the installer.
 
 Everything goes into the folder *AAFUGO export* next to your project. The boarding-pass dialog, the Verified stamp and the Flight Report follow in the next version.
 
@@ -27,7 +27,7 @@ Everything goes into the folder *AAFUGO export* next to your project. The boardi
 ### Install
 1. Quit REAPER first.
 2. **Mac:** open the .dmg and double-click **Install AAFUGO**. **Windows:** open the installer. Click through; it puts AAFUGO into the REAPER UserPlugins folder.
-3. Start REAPER and open **Extensions → AAFUGO: Export AAF for Pro Tools…** (or Nuendo / Cubase)
+3. Start REAPER and open **Extensions → dmajorsound → AAFUGO → Export AAF for Pro Tools…** (or Nuendo / Cubase)
 
 ### Uninstall
 - **Mac:** quit REAPER, open the .dmg and double-click **Uninstall AAFUGO** (also below as `AAFUGO-VERSION-mac-uninstall.pkg`).

@@ -1,7 +1,7 @@
 ; AAFUGO installer for Windows (Inno Setup 6)
 [Setup]
 AppName=AAFUGO
-AppVersion=0.2.0
+AppVersion=0.2.1
 AppPublisher=dmajorsound
 AppPublisherURL=https://dmajorsound.com
 DefaultDirName={userappdata}\REAPER\UserPlugins
@@ -9,7 +9,7 @@ DisableDirPage=no
 DirExistsWarning=no
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
-OutputBaseFilename=AAFUGO-0.2.0-win64
+OutputBaseFilename=AAFUGO-0.2.1-win64
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 Uninstallable=yes
