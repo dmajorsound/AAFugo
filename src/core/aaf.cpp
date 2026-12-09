@@ -142,7 +142,7 @@ Bytes indirectRational(double v) { return Bytes("\x4c", 1) + hex("00010103000000
 Bytes indirectString(const std::string &s) { return Bytes("\x4c", 1) + hex("0002100100000000060e2b3401040101") + utf16z(s); }
 
 // weak references into the dictionary: tag (row of the "referenced properties" table), key pid 0x1b01, AUID
-enum WeakTag { TAG_DATADEF = 2, TAG_PARAMDEF = 3, TAG_OPDEF = 4, TAG_INTERP = 5, TAG_CONTAINER = 6 };
+enum WeakTag { TAG_DATADEF = 2, TAG_PARAMDEF = 3, TAG_OPDEF = 4, TAG_INTERP = 5, TAG_CONTAINER = 6, TAG_CODEC = 7 };
 Bytes weak(WeakTag tag, const Bytes &key) {
   Bytes b;
   put16(b, tag);
@@ -160,6 +160,7 @@ const Bytes &PD_AMPLITUDE() { static Bytes b = hex("212396e46722d3118a4c0050040e
 const Bytes &PD_PAN() { static Bytes b = hex("222396e46722d3118a4c0050040ef7d2"); return b; }
 const Bytes &INTERP_LINEAR() { static Bytes b = hex("a4856c5bde0ed31180a9006008143e6f"); return b; }
 const Bytes &CONTAINER_AAF() { static Bytes b = hex("71b51343bad8d211809b006008143e6f"); return b; }
+const Bytes &CODEC_WAVE() { static Bytes b = hex("b1090f829bebd211809f006008143e6f"); return b; }
 const Bytes &USAGE_TOPLEVEL() { static Bytes b = hex("0201010d01010007060e2b3404010101"); return b; }
 
 std::mt19937_64 &rng() {
@@ -204,6 +205,7 @@ struct CfbNode {
   bool dir = false;
   Bytes clsid = Bytes(16, '\0');
   Bytes data;          // in-memory stream
+  Bytes prefix;        // written before the file part (e.g. a WAV header)
   std::string file;    // or a stream read from a file
   uint64_t fileOff = 0;
   uint64_t size = 0;
@@ -240,12 +242,14 @@ class Cfb {
     n[parent].kids.push_back((int)n.size() - 1);
     return (int)n.size() - 1;
   }
-  int addFileStream(int parent, const std::string &name, const std::string &file, uint64_t off, uint64_t size) {
+  int addFileStream(int parent, const std::string &name, const std::string &file, uint64_t off, uint64_t size,
+                    const Bytes &prefix = Bytes()) {
     CfbNode s;
     s.name = name;
     s.file = file;
     s.fileOff = off;
-    s.size = size;
+    s.prefix = prefix;
+    s.size = prefix.size() + size;
     n.push_back(s);
     n[parent].kids.push_back((int)n.size() - 1);
     return (int)n.size() - 1;
@@ -350,7 +354,9 @@ bool Cfb::write(const std::string &path, std::string *err, long long *bytes) {
     if (r) fwrite(z, 1, (size_t)(SS - r), fo);
   };
   // header
-  Bytes h = hex("d0cf11e0a1b11ae1") + Bytes(16, '\0');
+  // the header's class id says "AAF file, 512-byte sectors" (AAFFileKind_Aaf512Binary): without it
+  // the AAF SDK (Nuendo, Pro Tools) refuses the file with AAFRESULT_NOT_AAF_FILE (0x8012001D)
+  Bytes h = hex("d0cf11e0a1b11ae1") + auid("42464141-000d-4d4f-060e-2b34010101ff");
   put16(h, 0x3E);
   put16(h, 3);
   put16(h, 0xFFFE);
@@ -429,7 +435,8 @@ bool Cfb::write(const std::string &path, std::string *err, long long *bytes) {
 #else
       fseeko(fi, (off_t)s.fileOff, SEEK_SET);
 #endif
-      uint64_t left = s.size;
+      fwrite(s.prefix.data(), 1, s.prefix.size(), fo);
+      uint64_t left = s.size - s.prefix.size();
       while (left) {
         size_t want = (size_t)std::min<uint64_t>(left, buf.size());
         size_t got = fread(buf.data(), 1, want, fi);
@@ -488,6 +495,7 @@ struct Prop {
   std::vector<Bytes> keys;
   std::string file;
   uint64_t off = 0, size = 0;
+  Bytes prefix;
 };
 struct Obj {
   Bytes clsid;
@@ -534,8 +542,10 @@ struct Obj {
     props.push_back(p);
     return props.back();
   }
-  Obj &stream(unsigned pid, const char *name, const std::string &file, uint64_t off, uint64_t size) {
+  Obj &stream(unsigned pid, const char *name, const std::string &file, uint64_t off, uint64_t size,
+               const Bytes &prefix = Bytes()) {
     Prop p;
+    p.prefix = prefix;
     p.pid = pid;
     p.fmt = 0x42;
     p.name = name;
@@ -597,7 +607,7 @@ void serialize(Cfb &cfb, int dir, Obj *o) {
     } else if (p.kind == 4) {
       std::string nm = mangle(p.name, p.pid, 32);
       p.data = Bytes("\x55", 1) + utf16z(nm);
-      cfb.addFileStream(dir, nm, p.file, p.off, p.size);
+      cfb.addFileStream(dir, nm, p.file, p.off, p.size, p.prefix);
     }
     put16(head, p.pid);
     put16(head, p.fmt);
@@ -848,11 +858,26 @@ AafSummary writeAaf(const Session &s, const std::string &path, const AafOptions 
     Obj *sm = pool.make("3700");
     mobProps(sm, name + ".PHYS", srcId);
     slot(sm, 1, "", sr, sourceClip(frames, tp.id, 1, (long long)src.timeRef), 1);
-    Obj *desc = pool.make("4800");
+    // embedded RIFF WAVE, the way Nuendo writes it (and Pro Tools reads it): a WAVEDescriptor whose
+    // Summary is the file's 44-byte header, the essence the whole mono WAV file
     int nb = w.bits / 8;
-    desc->set(0x3d07, u32(1)).set(0x3d0a, u16((unsigned)nb)).set(0x3001, rational(w.rate, 1));
-    desc->set(0x3d09, u32((uint32_t)(w.rate * nb))).set(0x3d01, u32((uint32_t)w.bits)).set(0x3d03, rational(w.rate, 1));
-    desc->set(0x3002, i64(frames)).set(0x3004, weak(TAG_CONTAINER, CONTAINER_AAF()), 0x02);
+    Bytes wav;
+    uint64_t dataBytes = (uint64_t)frames * nb;
+    wav += "RIFF";
+    put32(wav, (uint32_t)std::min<uint64_t>(0xFFFFFFFFu, 36 + dataBytes));
+    wav += "WAVEfmt ";
+    put32(wav, 16);
+    put16(wav, 1);
+    put16(wav, 1);
+    put32(wav, (uint32_t)w.rate);
+    put32(wav, (uint32_t)(w.rate * nb));
+    put16(wav, (unsigned)nb);
+    put16(wav, (unsigned)w.bits);
+    wav += "data";
+    put32(wav, (uint32_t)std::min<uint64_t>(0xFFFFFFFFu, dataBytes));
+    Obj *desc = pool.make("2c00");
+    desc->set(0x3801, wav).set(0x3001, rational(w.rate, 1)).set(0x3002, i64(frames));
+    desc->set(0x3004, weak(TAG_CONTAINER, CONTAINER_AAF()), 0x02).set(0x3005, weak(TAG_CODEC, CODEC_WAVE()), 0x02);
     sm->ref(0x4701, "EssenceDescription", desc);
     addMob(sm, srcId);
     Obj *mm = pool.make("3600");
@@ -861,7 +886,7 @@ AafSummary writeAaf(const Session &s, const std::string &path, const AafOptions 
     addMob(mm, mmId);
     Obj *ed = pool.make("2300");
     ed->set(0x2701, srcId);
-    ed->stream(0x2702, "Data", file, off, size);
+    ed->stream(0x2702, "Data", file, off, size, wav);
     addEssence(ed, srcId);
     masters[key] = mmId;
     return mmId;
