@@ -15,8 +15,11 @@
 namespace aafugo {
 void updateSetAssetForTest(const std::string &url);
 }
+
 using namespace aafugo;
 
+// usage: aafugo_update_test <installer url> <folder> [minimum bytes]
+// Downloads the installer with the update code and checks that a real file arrived.
 int main(int argc, char **argv) {
   if (argc < 3) {
     fprintf(stderr, "usage: aafugo_update_test <url> <folder>\n");

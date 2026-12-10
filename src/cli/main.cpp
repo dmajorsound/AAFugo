@@ -15,6 +15,8 @@
 #include "../core/dawproject.h"
 #include "../core/session.h"
 
+// Reads the session, prints the Pre-Flight list, writes the sorted copy (non-audio on its own
+// tracks) and the requested export into <out dir>. Returns 0 on success, 1 on any error.
 int main(int argc, char **argv) {
   if (argc < 3) {
     std::fprintf(stderr, "usage: aafugo-cli <session.rpp> <out dir> [dawproject|aaf|aaf-pt]\n");
@@ -25,7 +27,9 @@ int main(int argc, char **argv) {
   try {
     aafugo::Session s = aafugo::loadRpp(rpp);
     std::printf("PRE-FLIGHT  %s  (%s)\n", s.name.c_str(), target.c_str());
-    for (auto &f : s.findings) std::printf("   [%s] %s%s%s\n", f.level.c_str(), f.title.c_str(), f.detail.empty() ? "" : " - ", f.detail.c_str());
+    for (auto &f : s.findings)
+      std::printf("   [%s] %s%s%s\n", f.level.c_str(), f.title.c_str(), f.detail.empty() ? "" : " - ",
+                  f.detail.c_str());
     std::ifstream in(rpp, std::ios::binary);
     std::stringstream ss;
     ss << in.rdbuf();
@@ -43,8 +47,8 @@ int main(int argc, char **argv) {
         std::fprintf(stderr, "error: %s\n", r.error.c_str());
         return 1;
       }
-      std::printf("wrote %s  clips %d, fades %d, gains %d, tracks %d, folders %d, plugins %d (skipped %d)\n", p.c_str(), r.clips,
-                  r.fades, r.gains, r.tracks, r.folders, r.plugins, r.pluginsSkipped);
+      std::printf("wrote %s  clips %d, fades %d, gains %d, tracks %d, folders %d, plugins %d (skipped %d)\n", p.c_str(),
+                  r.clips, r.fades, r.gains, r.tracks, r.folders, r.plugins, r.pluginsSkipped);
     } else if (target == "aaf" || target == "aaf-pt") {
       bool pt = target == "aaf-pt";
       std::string p = out + "/" + s.name + (pt ? "_ProTools.aaf" : "_Nuendo-Cubase.aaf");
@@ -57,10 +61,11 @@ int main(int argc, char **argv) {
         std::fprintf(stderr, "error: %s\n", r.error.c_str());
         return 1;
       }
-      std::printf("wrote %s (%lld bytes)  tracks %d, clips %d, fades %d, crossfades %d, gains %d, pans %d, track gains %d, "
-                  "pan automation %d, volume automation %d, renamed %d\n",
-                  p.c_str(), r.bytes, r.tracks, r.clips, r.fades, r.crossfades, r.gains, r.pans, r.trackGains, r.panAutomation,
-                  r.volumeAutomation, r.renamed);
+      std::printf(
+          "wrote %s (%lld bytes)  tracks %d, clips %d, fades %d, crossfades %d, gains %d, pans %d, track gains %d, "
+          "pan automation %d, volume automation %d, renamed %d\n",
+          p.c_str(), r.bytes, r.tracks, r.clips, r.fades, r.crossfades, r.gains, r.pans, r.trackGains, r.panAutomation,
+          r.volumeAutomation, r.renamed);
     } else {
       std::fprintf(stderr, "unknown target %s\n", target.c_str());
       return 2;

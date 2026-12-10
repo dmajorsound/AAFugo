@@ -5,6 +5,7 @@
 
 namespace aafugo {
 
+// The zip CRC-32 (polynomial 0xEDB88320), computed in chunks as the data is written.
 uint32_t crc32(uint32_t crc, const void *data, size_t n) {
   static uint32_t table[256];
   static bool init = false;
@@ -23,10 +24,13 @@ uint32_t crc32(uint32_t crc, const void *data, size_t n) {
 }
 
 namespace {
+
+// Little-endian writers for the zip headers.
 void w16(std::ofstream &o, uint16_t v) {
   char b[2] = {char(v & 255), char(v >> 8)};
   o.write(b, 2);
 }
+
 void w32(std::ofstream &o, uint32_t v) {
   char b[4] = {char(v & 255), char((v >> 8) & 255), char((v >> 16) & 255), char(v >> 24)};
   o.write(b, 4);
@@ -44,6 +48,7 @@ ZipWriter::~ZipWriter() {
   if (!closed_) close();
 }
 
+// Writes a local file header and remembers the entry for the central directory.
 void ZipWriter::header(const std::string &name, uint32_t crc, uint32_t size) {
   uint64_t off = (uint64_t)out_.tellp();
   if (off > 0xFFFFFFFFull) {
@@ -66,12 +71,14 @@ void ZipWriter::header(const std::string &name, uint32_t crc, uint32_t size) {
   out_.write(name.data(), name.size());
 }
 
+// Adds a file from memory (stored, not compressed).
 void ZipWriter::addData(const std::string &name, const std::string &data) {
   if (!ok_) return;
   header(name, crc32(0, data.data(), data.size()), (uint32_t)data.size());
   out_.write(data.data(), data.size());
 }
 
+// Adds a file from disk, copied in blocks (stored, not compressed: audio barely compresses).
 void ZipWriter::addFile(const std::string &name, const std::string &path) {
   if (!ok_) return;
   std::ifstream in(path, std::ios::binary);
@@ -98,6 +105,7 @@ void ZipWriter::addFile(const std::string &name, const std::string &path) {
   while (in.read(buf.data(), buf.size()) || in.gcount()) out_.write(buf.data(), in.gcount());
 }
 
+// Writes the central directory and the end record; the zip is only valid after this.
 bool ZipWriter::close() {
   if (closed_) return ok_;
   closed_ = true;

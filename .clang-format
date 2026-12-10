@@ -1,0 +1,9 @@
+# Code style for AAFUGO (clang-format). Run: clang-format -i src/*/*.cpp src/*/*.h tests/*.cpp
+BasedOnStyle: Google
+ColumnLimit: 120
+IndentWidth: 2
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortLoopsOnASingleLine: true
+MaxEmptyLinesToKeep: 1
+SortIncludes: false

@@ -12,11 +12,11 @@
 namespace aafugo {
 
 struct AafOptions {
-  int nameLimit = 0;      // Pro Tools: 31 characters for track names
-  bool fades = true;      // fades and crossfades
-  bool gains = true;      // clip gain
-  bool comments = true;   // plugin lists as AAF comments
-  std::string tmpDir;     // where split channels are staged (default: next to the AAF)
+  int nameLimit = 0;     // Pro Tools: 31 characters for track names
+  bool fades = true;     // fades and crossfades
+  bool gains = true;     // clip gain
+  bool comments = true;  // plugin lists as AAF comments
+  std::string tmpDir;    // where split channels are staged (default: next to the AAF)
   // a stereo guide mix of the session, written as the top track (NAME.L / NAME.R)
   std::string guidePath;  // rendered WAV; empty = no guide
   double guidePos = 0;    // project time where it starts (the video's start)

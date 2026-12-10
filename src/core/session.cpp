@@ -24,6 +24,7 @@ struct Entry {
   std::vector<std::string> tok;  // a "KEY values" line
   Node *child = nullptr;         // or a <CHILD> block
 };
+
 struct Node {
   std::string tag;
   std::vector<std::string> args;
@@ -42,6 +43,7 @@ struct Node {
   }
 };
 
+// Splits one .rpp line into tokens. REAPER quotes with ", ' or ` when a value contains spaces.
 std::vector<std::string> tokenize(const std::string &s) {
   // REAPER quotes with " ' or ` and has no escapes
   std::vector<std::string> out;
@@ -65,6 +67,7 @@ std::vector<std::string> tokenize(const std::string &s) {
   return out;
 }
 
+// The line without leading and trailing white space.
 std::string trim(const std::string &s) {
   size_t a = s.find_first_not_of(" \t\r\n");
   if (a == std::string::npos) return "";
@@ -72,6 +75,8 @@ std::string trim(const std::string &s) {
   return s.substr(a, b - a + 1);
 }
 
+// Builds the tree of <BLOCK ... > nodes of a .rpp file: each node keeps its lines (as tokens)
+// and its child blocks in order.
 std::unique_ptr<Node> parseTree(const std::string &text) {
   auto root = std::make_unique<Node>();
   root->tag = "ROOT";
@@ -105,11 +110,14 @@ std::unique_ptr<Node> parseTree(const std::string &text) {
   return root;
 }
 
+// A number from a token (0 or `def` when it isn't one).
 double num(const std::string &v, double def = 0.0) {
   char *e = nullptr;
   double d = std::strtod(v.c_str(), &e);
   return (e && e != v.c_str()) ? d : def;
 }
+
+// The number at position i of a token line (0 is the keyword itself), or `def`.
 double numAt(const std::vector<std::string> *t, size_t i, double def = 0.0) {
   return (t && t->size() > i) ? num((*t)[i], def) : def;
 }
@@ -125,6 +133,8 @@ struct Take {
   }
 };
 
+// Splits an <ITEM> block into its takes (a new take starts at each TAKE line).
+// *selected gets the index of the active take (TAKE SEL).
 std::vector<Take> splitTakes(const Node &item, int *selected) {
   std::vector<Take> takes(1);
   *selected = 0;
@@ -144,6 +154,7 @@ std::vector<Take> splitTakes(const Node &item, int *selected) {
 const std::set<std::string> kAudioSources = {"WAVE", "FLAC", "MP3", "VORBIS", "OPUS", "WAVPACK"};
 const std::set<std::string> kPluginTags = {"VST", "VST3", "AU", "JS", "CLAP", "DX", "LV2", "VIDEO_EFFECT"};
 
+// The kind of a non-audio source ("MIDI", "VIDEO", "NOTES" ...), or "" for audio.
 std::string nonAudioKind(const std::string &k) {
   if (k == "MIDI") return "MIDI";
   if (k == "VIDEO") return "VIDEO";
@@ -164,6 +175,7 @@ std::string nativeColor(const std::string &v) {
   return b;
 }
 
+// Reads an <FXCHAIN> block: name, type, bypass/offline state and the stored plugin state.
 std::vector<Plugin> parseFx(const Node &chain) {
   std::vector<Plugin> out;
   bool byp = false, off = false;
@@ -201,6 +213,7 @@ std::vector<Plugin> parseFx(const Node &chain) {
   return out;
 }
 
+// Small path helpers (no std::filesystem here, so the core builds everywhere).
 bool fileExists(const std::string &p) {
   std::ifstream f(p, std::ios::binary);
   return bool(f);
@@ -210,15 +223,27 @@ std::string dirName(const std::string &p) {
   size_t s = p.find_last_of("/\\");
   return s == std::string::npos ? "." : p.substr(0, s);
 }
+
 std::string baseName(const std::string &p) {
   size_t s = p.find_last_of("/\\");
   return s == std::string::npos ? p : p.substr(s + 1);
 }
-bool isAbs(const std::string &p) { return !p.empty() && (p[0] == '/' || (p.size() > 1 && p[1] == ':')); }
 
-unsigned rd32(const unsigned char *b) { return b[0] | (b[1] << 8) | (b[2] << 16) | ((unsigned)b[3] << 24); }
-unsigned rd16(const unsigned char *b) { return b[0] | (b[1] << 8); }
+bool isAbs(const std::string &p) {
+  return !p.empty() && (p[0] == '/' || (p.size() > 1 && p[1] == ':'));
+}
 
+// Little-endian readers for WAV headers.
+unsigned rd32(const unsigned char *b) {
+  return b[0] | (b[1] << 8) | (b[2] << 16) | ((unsigned)b[3] << 24);
+}
+
+unsigned rd16(const unsigned char *b) {
+  return b[0] | (b[1] << 8);
+}
+
+// Reads sample rate, channels, bit depth, length and the BWF time reference (bext chunk,
+// byte offset 338) of a WAV file into `s`.
 void readWav(Source &s) {
   std::ifstream f(s.path, std::ios::binary);
   unsigned char h[12];
@@ -272,6 +297,9 @@ std::string Session::tc(double seconds) const {
   return b;
 }
 
+// Splits a track's playing clips into lanes that one AAF/DAWproject sequence can hold:
+// overlapping clips that crossfade stay in the same lane, clips stacked on top of each other
+// go to the next lane, clips shorter than one sample are left out.
 std::vector<std::vector<const Clip *>> lanes(const Track &t, int sr) {
   std::vector<std::vector<const Clip *>> out;
   for (auto &c : t.clips) {
@@ -297,10 +325,15 @@ std::vector<std::vector<const Clip *>> lanes(const Track &t, int sr) {
   return out;
 }
 
+// The Pre-Flight list: everything the mixer should know before the session leaves REAPER
+// (offline media, muted items, takes, items to render, names, sample rates ...).
+// Each finding has a level (problem, warning, note, ok), a title and a detail line.
 static void preflight(Session &s, size_t nameLimit = 31) {
   auto &F = s.findings;
   auto plural = [](size_t n) { return n == 1 ? "" : "s"; };
   char b[256];
+
+  // First pass over all clips: sort them into the groups the checks below report on.
   std::vector<std::pair<const Track *, const Clip *>> offline, multi, muted, tiny, rnd;
   for (auto &t : s.tracks)
     for (auto &c : t.clips) {
@@ -310,11 +343,16 @@ static void preflight(Session &s, size_t nameLimit = 31) {
       if (std::llround(c.length * s.sampleRate) < 1) tiny.push_back({&t, &c});
       if (!c.needsRender.empty() && !c.muted) rnd.push_back({&t, &c});
     }
+
+  // Short location text for a finding: up to three "Track 01:00:12:05" entries.
   auto where = [&](const std::vector<std::pair<const Track *, const Clip *>> &v) {
     std::string w;
-    for (size_t i = 0; i < v.size() && i < 3; i++) w += (i ? ", " : "") + v[i].first->name + " " + s.tc(v[i].second->position);
+    for (size_t i = 0; i < v.size() && i < 3; i++)
+      w += (i ? ", " : "") + v[i].first->name + " " + s.tc(v[i].second->position);
     return w;
   };
+
+  // Item-level findings: offline media, extra takes, muted and empty items.
   if (!offline.empty()) {
     std::snprintf(b, sizeof b, "%zu item%s with offline media", offline.size(), plural(offline.size()));
     F.push_back({"problem", b, where(offline)});
@@ -331,8 +369,14 @@ static void preflight(Session &s, size_t nameLimit = 31) {
     std::snprintf(b, sizeof b, "%zu empty item%s (shorter than a sample)", tiny.size(), plural(tiny.size()));
     F.push_back({"warning", b, where(tiny) + " - stays home"});
   }
+
+  // Pro Tools cuts track names after 31 characters.
   for (auto &t : s.tracks)
-    if (t.name.size() > nameLimit) F.push_back({"warning", "Track name too long", "\"" + t.name + "\" will be shortened"});
+    if (t.name.size() > nameLimit)
+      F.push_back({"warning", "Track name too long", "\"" + t.name + "\" will be shortened"});
+
+  // Overlapping items become crossfades in the AAF. AAF crossfades are always symmetric,
+  // so an uneven REAPER crossfade (fade-out and fade-in of different length) is evened out.
   for (auto &t : s.tracks) {
     const Clip *prev = nullptr;
     for (auto &c : t.clips) {
@@ -347,17 +391,24 @@ static void preflight(Session &s, size_t nameLimit = 31) {
       prev = &c;
     }
   }
+
+  // Items that overlap without a crossfade cannot share one AAF track. They are spread
+  // over extra tracks ("lanes"); tell the user which tracks this affects.
   std::string stacked;
   int ns = 0;
   for (auto &t : s.tracks)
     if (lanes(t, s.sampleRate).size() > 1 && ns++ < 4) stacked += (stacked.empty() ? "" : ", ") + t.name;
   if (ns) F.push_back({"note", "Stacked items go on extra tracks", stacked});
+
+  // Plugins never travel in an AAF; they are listed in the flight report instead.
   size_t nfx = s.masterFx.size();
   for (auto &t : s.tracks) nfx += t.fx.size();
   if (nfx) {
     std::snprintf(b, sizeof b, "%zu plugins on tracks, folders and master", nfx);
     F.push_back({"note", b, "They don't travel in an AAF - listed with settings in the flight report"});
   }
+
+  // Items that will be rendered before the export, and why (take FX, playrate ...).
   if (!rnd.empty()) {
     std::set<std::string> reasons;
     for (auto &p : rnd)
@@ -367,6 +418,8 @@ static void preflight(Session &s, size_t nameLimit = 31) {
     std::snprintf(b, sizeof b, "%zu item%s will be rendered", rnd.size(), plural(rnd.size()));
     F.push_back({"note", b, rs});
   }
+
+  // MIDI, video, notes and other items that are not audio stay out of the AAF.
   if (!s.nonaudio.empty()) {
     std::map<std::string, int> kinds;
     for (auto &n : s.nonaudio) kinds[n.kind]++;
@@ -387,7 +440,8 @@ static void preflight(Session &s, size_t nameLimit = 31) {
     int nb = 0, nf = 0;
     for (auto &t : s.tracks) {
       if (t.isFolder) continue;
-      if (t.channels == 2 && (std::fabs(t.pan) > 1e-6 || !t.panEnv.empty()) && nb++ < 4) bal += (bal.empty() ? "" : ", ") + t.name;
+      if (t.channels == 2 && (std::fabs(t.pan) > 1e-6 || !t.panEnv.empty()) && nb++ < 4)
+        bal += (bal.empty() ? "" : ", ") + t.name;
       if ((t.folderAutomation || !t.folderPans.empty()) && nf++ < 4) fold += (fold.empty() ? "" : ", ") + t.name;
     }
     if (nb) F.push_back({"warning", "Pan on stereo tracks stays out", bal});
@@ -401,6 +455,9 @@ static void preflight(Session &s, size_t nameLimit = 31) {
       F.push_back({"note", b, "AAF follows them; DAWproject exports the full file for now"});
     }
   }
+
+  // Last check: every media file must share the project sample rate. If it does,
+  // finish with a green line that sums up sample rate, frame rate and start timecode.
   std::set<int> other;
   for (auto &t : s.tracks)
     for (auto &c : t.clips)
@@ -415,7 +472,13 @@ static void preflight(Session &s, size_t nameLimit = 31) {
   }
 }
 
+// Reads a whole session from the .rpp text: project settings (sample rate, frame rate, start
+// offset), tracks with folders, fader, pan and envelopes, items with their active take, fades,
+// gain, channel mode and source file, plugins on tracks, folders and the master.
 Session parseRpp(const std::string &text, const std::string &path) {
+  // Step 1: turn the raw .rpp text into a tree of <TAG ...> blocks and plain token lines.
+  // The session name is the file name without its extension; relative media paths are
+  // resolved against the folder the .rpp lives in.
   auto tree = parseTree(text);
   Session s;
   s.path = path;
@@ -429,6 +492,9 @@ Session parseRpp(const std::string &text, const std::string &path) {
       break;
     }
   if (!root) return s;
+
+  // Project-wide settings: sample rate, project start offset and the frame rate.
+  // The frame rate comes from TIMEMODE if it is set there, otherwise from SMPTESYNC.
   if (auto t = root->first("SAMPLERATE")) s.sampleRate = int(numAt(t, 1, 48000)) ? int(numAt(t, 1, 48000)) : 48000;
   if (auto t = root->first("PROJOFFS")) s.offset = numAt(t, 1);
   auto tm = root->first("TIMEMODE");
@@ -438,6 +504,11 @@ Session parseRpp(const std::string &text, const std::string &path) {
     s.fps = numAt(ss, 2);
   if (auto m = root->child("MASTERFXLIST")) s.masterFx = parseFx(*m);
 
+  // Step 2: walk all tracks in order.
+  // REAPER does not nest folder tracks in the file. Instead every track carries an ISBUS
+  // value that opens a folder (1) or closes one or more levels (2, -n). We keep a stack of
+  // open folders so each track knows its depth, its parent and the mix of the folders above it.
+  // Media files are shared: two items using the same file point to one Source object.
   std::map<std::string, std::shared_ptr<Source>> sources;
   int depth = 0;
   std::vector<std::string> parents;
@@ -457,6 +528,8 @@ Session parseRpp(const std::string &text, const std::string &path) {
     tr.name = (nm && nm->size() > 1) ? (*nm)[1] : "Track " + std::to_string(tr.index + 1);
     if (auto pc = tn.first("PEAKCOL"); pc && pc->size() > 1) tr.color = nativeColor((*pc)[1]);
     if (auto fx = tn.child("FXCHAIN")) tr.fx = parseFx(*fx);
+
+    // Placement in the folder tree, taken from the stack of open folders.
     tr.depth = depth;
     tr.parent = parents.empty() ? "" : parents.back();
     // track envelopes (active ones): REAPER stores pan envelopes inverted, +1 = hard left
@@ -476,17 +549,27 @@ Session parseRpp(const std::string &text, const std::string &path) {
         }
       return pts;
     };
+
+    // Volume and pan automation (post-FX envelopes, as shown in the track's envelope lanes).
     tr.volEnv = env("VOLENV2", false);
     tr.panEnv = env("PANENV2", true);
+
+    // Static fader level (linear gain) and pan knob (-1 = left, +1 = right).
     if (auto vp = tn.first("VOLPAN")) {
       tr.volume = numAt(vp, 1, 1.0);
       tr.pan = numAt(vp, 2, 0.0);
     }
+
+    // Folder tracks have no audio of their own in the AAF, so their fader levels are folded
+    // into the child track. Folder pans and automation cannot be folded in cleanly; they are
+    // recorded here so the Pre-Flight can warn about them.
     for (auto &fm : folders) {
       tr.folderGain *= fm.volume;
       tr.folderAutomation = tr.folderAutomation || fm.automated;
       if (std::fabs(fm.pan) > 1e-6) tr.folderPans.push_back({fm.name, fm.pan});
     }
+
+    // Open or close folder levels for the tracks that follow.
     if (auto bus = tn.first("ISBUS")) {
       int a = int(numAt(bus, 1)), b = int(numAt(bus, 2, -1));
       if (a == 1) {
@@ -502,6 +585,9 @@ Session parseRpp(const std::string &text, const std::string &path) {
         }
       }
     }
+
+    // Step 3: every item on this track. Only the active take is exported; position, length
+    // and fades always belong to the item itself (the first take block).
     for (auto &ie : tn.entries) {
       if (!ie.child || ie.child->tag != "ITEM") continue;
       const Node &it = *ie.child;
@@ -516,6 +602,10 @@ Session parseRpp(const std::string &text, const std::string &path) {
           src = c;
           break;
         }
+
+      // The source type tells us what the item is: WAVE, MP3, FLAC ... are audio,
+      // VIDEO, MIDI, EMPTY (notes) and so on are not. A SECTION source (reversed or
+      // looped section) wraps the real file in a nested SOURCE block.
       std::string kind = (src && !src->args.empty()) ? src->args[0] : "";
       if (kind == "SECTION" && src->child("SOURCE")) {
         src = src->child("SOURCE");
@@ -524,6 +614,9 @@ Session parseRpp(const std::string &text, const std::string &path) {
       auto tnm = tk.get("NAME");
       if (!tnm) tnm = t0.get("NAME");
       std::string iname = (tnm && tnm->size() > 1) ? (*tnm)[1] : "";
+
+      // Non-audio items do not go into the AAF. They are listed so the user can see what is
+      // left out, and video items are remembered for the guide mix (its length follows the video).
       if (!kAudioSources.count(kind)) {
         bool notes = it.child("NOTES") != nullptr;
         NonAudio n{nonAudioKind(kind), tr.name, pos, len, iname};
@@ -540,6 +633,8 @@ Session parseRpp(const std::string &text, const std::string &path) {
         }
         continue;
       }
+
+      // Audio item: copy timing, fades, gain, channel mode and mute state into a Clip.
       Clip c;
       c.name = iname.empty() ? "clip" : iname;
       c.position = pos;
@@ -563,6 +658,9 @@ Session parseRpp(const std::string &text, const std::string &path) {
       c.chanmode = cm ? int(numAt(cm, 1)) : 0;
       auto mu = t0.get("MUTE");
       c.muted = mu && numAt(mu, 1) == 1;
+
+      // Anything REAPER does to the audio that AAF cannot describe is collected in
+      // needsRender. The export then offers to render those items to new files first.
       if (auto pr = tk.get("PLAYRATE")) {
         c.playrate = numAt(pr, 1, 1.0);
         if (std::fabs(c.playrate - 1.0) > 1e-9) c.needsRender.push_back("playrate");
@@ -575,9 +673,13 @@ Session parseRpp(const std::string &text, const std::string &path) {
         }
       if (tk.get("SM")) c.needsRender.push_back("stretch markers");
       c.takes = int(takes.size());
+
+      // Item color, falling back to the track color.
       auto ic = t0.get("COLOR");
       c.color = (ic && ic->size() > 1) ? nativeColor((*ic)[1]) : "";
       if (c.color.empty()) c.color = tr.color;
+
+      // Find the media file on disk. Relative paths are relative to the project folder.
       auto ff = src ? src->first("FILE") : nullptr;
       std::string f = (ff && ff->size() > 1) ? (*ff)[1] : "";
       std::string full = isAbs(f) ? f : base + "/" + f;
@@ -592,6 +694,8 @@ Session parseRpp(const std::string &text, const std::string &path) {
           }
         }
       }
+
+      // Read the file header only once per file: channel count, sample rate, bit depth, length.
       auto &sp = sources[full];
       if (!sp) {
         sp = std::make_shared<Source>();
@@ -599,20 +703,27 @@ Session parseRpp(const std::string &text, const std::string &path) {
         sp->exists = fileExists(full);
         std::string lo = full;
         for (auto &ch : lo) ch = (char)std::tolower((unsigned char)ch);
-        sp->isWav = lo.size() > 4 && (lo.compare(lo.size() - 4, 4, ".wav") == 0 || lo.compare(lo.size() - 4, 4, ".bwf") == 0);
+        sp->isWav =
+            lo.size() > 4 && (lo.compare(lo.size() - 4, 4, ".wav") == 0 || lo.compare(lo.size() - 4, 4, ".bwf") == 0);
         if (sp->exists && sp->isWav) readWav(*sp);
       }
       c.source = sp;
       if (sp->channels) tr.channels = std::max(tr.channels, c.channels());
       tr.clips.push_back(c);
     }
-    std::stable_sort(tr.clips.begin(), tr.clips.end(), [](const Clip &a, const Clip &b) { return a.position < b.position; });
+
+    // Clips are kept in timeline order; the AAF writer relies on this for fades and gaps.
+    std::stable_sort(tr.clips.begin(), tr.clips.end(),
+                     [](const Clip &a, const Clip &b) { return a.position < b.position; });
     s.tracks.push_back(std::move(tr));
   }
+
+  // Step 4: check the finished session and collect warnings for the Pre-Flight window.
   preflight(s);
   return s;
 }
 
+// Reads a .rpp file from disk (see parseRpp).
 Session loadRpp(const std::string &path) {
   std::ifstream f(path, std::ios::binary);
   if (!f) throw std::runtime_error("can't read " + path);
@@ -622,8 +733,11 @@ Session loadRpp(const std::string &path) {
 }
 
 // ------------------------------------------------------------------ non-audio sorting
-void probeWav(Source &s) { readWav(s); }
+void probeWav(Source &s) {
+  readWav(s);
+}
 
+// See session.h: which source channels the take plays, after REAPER's channel mode.
 std::vector<int> Clip::chanmap() const {
   int n = (source && source->channels) ? source->channels : 1;
   int m = chanmode;
@@ -644,18 +758,28 @@ std::vector<int> Clip::chanmap() const {
   return r;
 }
 
+// Moves MIDI, video, notes and other non-audio items onto their own tracks ("NON-AUDIO - MIDI" ...)
+// at the end of the project text. Returns the new text; `moved` lists how many of each kind.
 std::string sortNonAudio(const std::string &text, std::vector<std::pair<std::string, int>> *moved) {
   static const char *order[] = {"VIDEO", "MIDI", "NOTES", "SUBPROJECT", "GENERATOR", "OTHER"};
-  static const std::map<std::string, std::string> trackName = {
-      {"MIDI", "NON-AUDIO \xE2\x80\x93 MIDI"}, {"VIDEO", "NON-AUDIO \xE2\x80\x93 VIDEO"},
-      {"NOTES", "NON-AUDIO \xE2\x80\x93 NOTES"}, {"SUBPROJECT", "NON-AUDIO \xE2\x80\x93 SUBPROJECTS"},
-      {"GENERATOR", "NON-AUDIO \xE2\x80\x93 GENERATORS"}, {"OTHER", "NON-AUDIO \xE2\x80\x93 OTHER"}};
+  static const std::map<std::string, std::string> trackName = {{"MIDI", "NON-AUDIO \xE2\x80\x93 MIDI"},
+                                                               {"VIDEO", "NON-AUDIO \xE2\x80\x93 VIDEO"},
+                                                               {"NOTES", "NON-AUDIO \xE2\x80\x93 NOTES"},
+                                                               {"SUBPROJECT", "NON-AUDIO \xE2\x80\x93 SUBPROJECTS"},
+                                                               {"GENERATOR", "NON-AUDIO \xE2\x80\x93 GENERATORS"},
+                                                               {"OTHER", "NON-AUDIO \xE2\x80\x93 OTHER"}};
+
+  // This works on the plain text, line by line, so everything we don't touch stays
+  // byte-for-byte as REAPER wrote it.
   std::vector<std::string> lines;
   {
     std::istringstream in(text);
     std::string l;
     while (std::getline(in, l)) lines.push_back(l);
   }
+
+  // Non-audio item blocks are cut out of their tracks and collected here by kind.
+  // `depth` counts the open <...> blocks: 1 = inside the project, 2 = inside a track.
   std::map<std::string, std::vector<std::vector<std::string>>> buckets;
   std::vector<std::string> out;
   int depth = 0;
@@ -667,14 +791,19 @@ std::string sortNonAudio(const std::string &text, std::vector<std::pair<std::str
       std::string tag = t.empty() ? "" : t[0];
       if (depth == 1 && tag == "TRACK") inTrack = true;
       if (depth == 2 && inTrack && tag == "ITEM") {
+        // Copy the complete <ITEM ...> ... > block, including nested blocks.
         std::vector<std::string> block;
         int d = 0;
         for (; i < lines.size(); i++) {
           block.push_back(lines[i]);
           std::string bs = trim(lines[i]);
-          if (!bs.empty() && bs[0] == '<') d++;
-          else if (bs == ">" && --d == 0) break;
+          if (!bs.empty() && bs[0] == '<')
+            d++;
+          else if (bs == ">" && --d == 0)
+            break;
         }
+
+        // Parse just this item to find the source type of its active take.
         std::string joined;
         for (auto &b : block) joined += b + "\n";
         auto tree = parseTree(joined);
@@ -695,6 +824,8 @@ std::string sortNonAudio(const std::string &text, std::vector<std::pair<std::str
           if (kind == "SECTION" && src->child("SOURCE") && !src->child("SOURCE")->args.empty())
             kind = src->child("SOURCE")->args[0];
         }
+
+        // Audio items stay where they are, everything else goes into its bucket.
         if (kAudioSources.count(kind))
           out.insert(out.end(), block.begin(), block.end());
         else
@@ -705,6 +836,9 @@ std::string sortNonAudio(const std::string &text, std::vector<std::pair<std::str
     } else if (s == ">") {
       depth--;
       if (depth == 1) inTrack = false;
+
+      // The project's closing ">" is next: just before it, append one new track per kind
+      // holding all the items we collected, in a fixed order (video first).
       if (depth == 0) {
         for (const char *k : order) {
           auto it = buckets.find(k);

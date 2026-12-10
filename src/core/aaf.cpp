@@ -27,35 +27,46 @@ typedef std::string Bytes;
 
 // ------------------------------------------------------------------ little helpers
 
-void put8(Bytes &b, unsigned v) { b.push_back((char)(v & 255)); }
+void put8(Bytes &b, unsigned v) {
+  b.push_back((char)(v & 255));
+}
+
+// Little-endian writers: AAF and the compound file store every number low byte first.
 void put16(Bytes &b, unsigned v) {
   put8(b, v);
   put8(b, v >> 8);
 }
+
 void put32(Bytes &b, uint32_t v) {
   put16(b, v & 0xFFFF);
   put16(b, v >> 16);
 }
+
 void put64(Bytes &b, uint64_t v) {
   put32(b, (uint32_t)v);
   put32(b, (uint32_t)(v >> 32));
 }
+
+// The same as values of their own, for property data.
 Bytes u32(uint32_t v) {
   Bytes b;
   put32(b, v);
   return b;
 }
+
 Bytes i64(long long v) {
   Bytes b;
   put64(b, (uint64_t)v);
   return b;
 }
+
 Bytes u16(unsigned v) {
   Bytes b;
   put16(b, v);
   return b;
 }
 
+// Bytes from a hex string ("060e2b34..."): how the fixed AAF identifiers are written in this file.
 Bytes hex(const char *h) {
   Bytes b;
   for (size_t i = 0; h[i] && h[i + 1]; i += 2) {
@@ -73,10 +84,14 @@ Bytes utf16(const std::string &s) {
     unsigned char c = (unsigned char)s[i];
     uint32_t cp;
     int n;
-    if (c < 0x80) cp = c, n = 1;
-    else if ((c >> 5) == 6) cp = c & 0x1F, n = 2;
-    else if ((c >> 4) == 14) cp = c & 0x0F, n = 3;
-    else cp = c & 0x07, n = 4;
+    if (c < 0x80)
+      cp = c, n = 1;
+    else if ((c >> 5) == 6)
+      cp = c & 0x1F, n = 2;
+    else if ((c >> 4) == 14)
+      cp = c & 0x0F, n = 3;
+    else
+      cp = c & 0x07, n = 4;
     for (int k = 1; k < n && i + k < s.size(); k++) cp = (cp << 6) | ((unsigned char)s[i + k] & 0x3F);
     i += n;
     if (cp >= 0x10000) {
@@ -89,7 +104,11 @@ Bytes utf16(const std::string &s) {
   }
   return b;
 }
-Bytes utf16z(const std::string &s) { return utf16(s) + std::string(2, '\0'); }
+
+// A UTF-16LE string with its two-byte terminator, as AAF stores names and text.
+Bytes utf16z(const std::string &s) {
+  return utf16(s) + std::string(2, '\0');
+}
 
 // a class id / AUID string "0d010101-0101-3500-060e-2b3402060101" as stored (GUID, little-endian fields)
 Bytes auid(const char *s) {
@@ -129,7 +148,10 @@ Bytes timestamp() {
   return b;
 }
 
-Bytes rational(long num, long den) { return u32((uint32_t)num) + u32((uint32_t)den); }
+// An AAF Rational: numerator and denominator, both 32-bit.
+Bytes rational(long num, long den) {
+  return u32((uint32_t)num) + u32((uint32_t)den);
+}
 
 // a float as an AAF Rational
 Bytes rationalOf(double v) {
@@ -138,11 +160,20 @@ Bytes rationalOf(double v) {
 }
 
 // indirect values: byte order 'L', the type's AUID, the value
-Bytes indirectRational(double v) { return Bytes("\x4c", 1) + hex("0001010300000000060e2b3401040101") + rationalOf(v); }
-Bytes indirectString(const std::string &s) { return Bytes("\x4c", 1) + hex("0002100100000000060e2b3401040101") + utf16z(s); }
+Bytes indirectRational(double v) {
+  return Bytes("\x4c", 1) + hex("0001010300000000060e2b3401040101") + rationalOf(v);
+}
+
+Bytes indirectString(const std::string &s) {
+  return Bytes("\x4c", 1) + hex("0002100100000000060e2b3401040101") + utf16z(s);
+}
 
 // weak references into the dictionary: tag (row of the "referenced properties" table), key pid 0x1b01, AUID
 enum WeakTag { TAG_DATADEF = 2, TAG_PARAMDEF = 3, TAG_OPDEF = 4, TAG_INTERP = 5, TAG_CONTAINER = 6, TAG_CODEC = 7 };
+
+// A weak reference to a dictionary definition (data, operation, parameter, interpolation,
+// container or codec definition). It names the definition by its AUID; the tag says which
+// dictionary list to look in (a row of the template's "referenced properties" table).
 Bytes weak(WeakTag tag, const Bytes &key) {
   Bytes b;
   put16(b, tag);
@@ -151,22 +182,66 @@ Bytes weak(WeakTag tag, const Bytes &key) {
   return b + key;
 }
 
-const Bytes &DD_SOUND() { static Bytes b = hex("0202030100020000060e2b3404010101"); return b; }
-const Bytes &DD_TIMECODE() { static Bytes b = hex("0102030100010000060e2b3404010101"); return b; }
-const Bytes &OP_DISSOLVE() { static Bytes b = hex("41ea3b0c05fcd2118a290050040ef7d2"); return b; }
-const Bytes &OP_GAIN() { static Bytes b = hex("94a82e9d6809d3118a380050040ef7d2"); return b; }
-const Bytes &OP_PAN() { static Bytes b = hex("93a82e9d6809d3118a380050040ef7d2"); return b; }
-const Bytes &PD_AMPLITUDE() { static Bytes b = hex("212396e46722d3118a4c0050040ef7d2"); return b; }
-const Bytes &PD_PAN() { static Bytes b = hex("222396e46722d3118a4c0050040ef7d2"); return b; }
-const Bytes &INTERP_LINEAR() { static Bytes b = hex("a4856c5bde0ed31180a9006008143e6f"); return b; }
-const Bytes &CONTAINER_AAF() { static Bytes b = hex("71b51343bad8d211809b006008143e6f"); return b; }
-const Bytes &CODEC_WAVE() { static Bytes b = hex("b1090f829bebd211809f006008143e6f"); return b; }
-const Bytes &USAGE_TOPLEVEL() { static Bytes b = hex("0201010d01010007060e2b3404010101"); return b; }
+const Bytes &DD_SOUND() {
+  static Bytes b = hex("0202030100020000060e2b3404010101");
+  return b;
+}
+
+const Bytes &DD_TIMECODE() {
+  static Bytes b = hex("0102030100010000060e2b3404010101");
+  return b;
+}
+
+const Bytes &OP_DISSOLVE() {
+  static Bytes b = hex("41ea3b0c05fcd2118a290050040ef7d2");
+  return b;
+}
+
+const Bytes &OP_GAIN() {
+  static Bytes b = hex("94a82e9d6809d3118a380050040ef7d2");
+  return b;
+}
+
+const Bytes &OP_PAN() {
+  static Bytes b = hex("93a82e9d6809d3118a380050040ef7d2");
+  return b;
+}
+
+const Bytes &PD_AMPLITUDE() {
+  static Bytes b = hex("212396e46722d3118a4c0050040ef7d2");
+  return b;
+}
+
+const Bytes &PD_PAN() {
+  static Bytes b = hex("222396e46722d3118a4c0050040ef7d2");
+  return b;
+}
+
+const Bytes &INTERP_LINEAR() {
+  static Bytes b = hex("a4856c5bde0ed31180a9006008143e6f");
+  return b;
+}
+
+const Bytes &CONTAINER_AAF() {
+  static Bytes b = hex("71b51343bad8d211809b006008143e6f");
+  return b;
+}
+
+const Bytes &CODEC_WAVE() {
+  static Bytes b = hex("b1090f829bebd211809f006008143e6f");
+  return b;
+}
+
+const Bytes &USAGE_TOPLEVEL() {
+  static Bytes b = hex("0201010d01010007060e2b3404010101");
+  return b;
+}
 
 std::mt19937_64 &rng() {
   static std::mt19937_64 r((uint64_t)std::chrono::high_resolution_clock::now().time_since_epoch().count());
   return r;
 }
+
 // SMPTE UMID: fixed label + 16 random bytes (a version 4 UUID)
 Bytes newMobId() {
   Bytes b = hex("060a2b340101010501010f2013000000");
@@ -182,12 +257,17 @@ std::string squeeze(const std::string &name, size_t size) {
   size_t half = size / 2;
   std::string r;
   for (size_t i = 0; i < size; i++) {
-    if (i < half) r += name[i];
-    else if (i == half) r += '-';
-    else r += name[name.size() - (size - i)];
+    if (i < half)
+      r += name[i];
+    else if (i == half)
+      r += '-';
+    else
+      r += name[name.size() - (size - i)];
   }
   return r;
 }
+
+// The storage name of a property: "<name>-<pid in hex>", the name shortened to fit (see squeeze).
 std::string mangle(const std::string &name, unsigned pid, size_t size) {
   char p[16];
   snprintf(p, sizeof p, "%x", pid);
@@ -204,9 +284,9 @@ struct CfbNode {
   std::string name;  // ASCII
   bool dir = false;
   Bytes clsid = Bytes(16, '\0');
-  Bytes data;          // in-memory stream
-  Bytes prefix;        // written before the file part (e.g. a WAV header)
-  std::string file;    // or a stream read from a file
+  Bytes data;        // in-memory stream
+  Bytes prefix;      // written before the file part (e.g. a WAV header)
+  std::string file;  // or a stream read from a file
   uint64_t fileOff = 0;
   uint64_t size = 0;
   std::vector<int> kids;
@@ -277,9 +357,16 @@ class Cfb {
   }
 };
 
+// Writes the whole compound file:
+//   header | directory | mini FAT | mini stream | big streams | FAT | DIFAT
+// Streams under 4 KB live in the mini stream (64-byte blocks), larger ones get 512-byte sectors.
+// Big streams (the audio) are copied from their files in 1 MB blocks, so memory use stays small.
 bool Cfb::write(const std::string &path, std::string *err, long long *bytes) {
   const uint32_t SS = 512, MS = 64, CUTOFF = 4096;
-  // directory trees
+
+  // 1. Directory trees. Inside every storage, the children are kept as a red-black tree sorted by
+  //    name (shorter names first, then case-insensitive). We build a balanced tree, which is
+  //    always a valid red-black tree when only the incomplete bottom level is colored red.
   for (auto &d : n) {
     if (!d.dir) continue;
     std::vector<int> k = d.kids;
@@ -291,7 +378,10 @@ bool Cfb::write(const std::string &path, std::string *err, long long *bytes) {
     int redDepth = ((1 << full) - 1 == cnt) ? -1 : full;
     d.child = build(k, 0, cnt - 1, 0, redDepth);
   }
-  // mini stream
+
+  // 2. The mini stream. Small streams (under 4 KB, most AAF properties) are packed one after the
+  //    other into one big "mini stream" in 64-byte blocks; the mini FAT chains those blocks.
+  //    This keeps the file small: without it every tiny property would take a full 512-byte sector.
   Bytes miniStream;
   std::vector<uint32_t> miniFat;
   for (size_t i = 1; i < n.size(); i++) {
@@ -310,6 +400,11 @@ bool Cfb::write(const std::string &path, std::string *err, long long *bytes) {
       miniStream.append((size_t)(cnt * MS - s.size), '\0');
     }
   }
+
+  // 3. Sector layout. Count the sectors of every part, then find how many FAT sectors (F) and
+  //    DIFAT sectors (D) are needed to map all of them, including the FAT and DIFAT sectors
+  //    themselves. One FAT sector maps 128 sectors; the header holds the first 109 FAT
+  //    locations, each DIFAT sector 127 more.
   auto secs = [&](uint64_t b) { return (uint32_t)((b + SS - 1) / SS); };
   uint32_t dirSecs = secs(n.size() * 128);
   uint32_t mfSecs = secs(miniFat.size() * 4);
@@ -323,6 +418,9 @@ bool Cfb::write(const std::string &path, std::string *err, long long *bytes) {
     if ((uint64_t)F * 128 >= body + F + D) break;
     F++;
   }
+
+  // 4. The FAT: one entry per sector, pointing to the next sector of the same stream.
+  //    Everything is laid out in file order, so each chain simply counts up.
   std::vector<uint32_t> fat((size_t)F * 128, FREESECT);
   uint32_t next = 0;
   auto chain = [&](uint32_t count) {
@@ -343,6 +441,7 @@ bool Cfb::write(const std::string &path, std::string *err, long long *bytes) {
   uint32_t difStart = D ? next : ENDOFCHAIN;
   for (uint32_t k = 0; k < D; k++) fat[next++] = DIFSECT;
 
+  // 5. Write it all out, in the order laid out above. Every part is padded to a full sector.
   FILE *fo = fopen(path.c_str(), "wb");
   if (!fo) {
     if (err) *err = "can't write " + path;
@@ -353,8 +452,10 @@ bool Cfb::write(const std::string &path, std::string *err, long long *bytes) {
     uint64_t r = size % SS;
     if (r) fwrite(z, 1, (size_t)(SS - r), fo);
   };
-  // header
-  // the header's class id says "AAF file, 512-byte sectors" (AAFFileKind_Aaf512Binary): without it
+
+  // The 512-byte header: signature, file kind, version 3 (512-byte sectors), where the
+  // directory, mini FAT and DIFAT start, and the first 109 FAT sector numbers.
+  //'s class id says "AAF file, 512-byte sectors" (AAFFileKind_Aaf512Binary): without it
   // the AAF SDK (Nuendo, Pro Tools) refuses the file with AAFRESULT_NOT_AAF_FILE (0x8012001D)
   Bytes h = hex("d0cf11e0a1b11ae1") + auid("42464141-000d-4d4f-060e-2b34010101ff");
   put16(h, 0x3E);
@@ -374,7 +475,9 @@ bool Cfb::write(const std::string &path, std::string *err, long long *bytes) {
   put32(h, D);
   for (uint32_t k = 0; k < 109; k++) put32(h, k < F ? fatStart + k : FREESECT);
   fwrite(h.data(), 1, h.size(), fo);
-  // directory
+
+  // The directory: one 128-byte entry per storage or stream (name in UTF-16, type, tree
+  // links, class id, first sector and size). Empty entries fill up the last sector.
   Bytes dirb;
   for (size_t i = 0; i < n.size(); i++) {
     CfbNode &e = n[i];
@@ -409,14 +512,18 @@ bool Cfb::write(const std::string &path, std::string *err, long long *bytes) {
     dirb += ent;
   }
   fwrite(dirb.data(), 1, dirb.size(), fo);
-  // mini FAT, mini stream
+
+  // Mini FAT and mini stream.
   Bytes mf;
   for (uint32_t v : miniFat) put32(mf, v);
   while (mf.size() < (size_t)mfSecs * SS) put32(mf, FREESECT);
   fwrite(mf.data(), 1, mf.size(), fo);
   fwrite(miniStream.data(), 1, miniStream.size(), fo);
   pad(miniStream.size());
-  // big streams
+
+  // The big streams. Audio is copied straight from its source file (behind a small prefix such
+  // as the WAV header); if a file turns out shorter than expected, the rest is filled with
+  // silence so the layout stays intact.
   std::vector<char> buf(1 << 20);
   for (size_t i = 1; i < n.size(); i++) {
     CfbNode &s = n[i];
@@ -456,7 +563,8 @@ bool Cfb::write(const std::string &path, std::string *err, long long *bytes) {
     }
     pad(s.size);
   }
-  // FAT, DIFAT
+
+  // Finally the FAT and, for very large files, the DIFAT sectors.
   Bytes fb;
   for (uint32_t v : fat) put32(fb, v);
   fwrite(fb.data(), 1, fb.size(), fo);
@@ -497,6 +605,7 @@ struct Prop {
   uint64_t off = 0, size = 0;
   Bytes prefix;
 };
+
 struct Obj {
   Bytes clsid;
   std::vector<Prop> props;
@@ -543,7 +652,7 @@ struct Obj {
     return props.back();
   }
   Obj &stream(unsigned pid, const char *name, const std::string &file, uint64_t off, uint64_t size,
-               const Bytes &prefix = Bytes()) {
+              const Bytes &prefix = Bytes()) {
     Prop p;
     p.prefix = prefix;
     p.pid = pid;
@@ -570,18 +679,30 @@ class Pool {
   std::vector<std::unique_ptr<Obj>> v;
 };
 
+// Turns one AAF object into compound-file entries: a "properties" stream with every property
+// (pid, stored form, length, value), plus one storage per strong reference, per element of a
+// strong-reference vector or set (with its "index" stream), and one stream per data stream.
+// The layout and names follow the AAF SDK / pyaaf2 exactly; readers depend on them.
 void serialize(Cfb &cfb, int dir, Obj *o) {
+  // The "properties" stream starts with a 4-byte header: byte order mark 0x4C ('L', little
+  // endian), format version 32 and the number of properties. Then one 6-byte entry per
+  // property (pid, stored form, length), and after all entries the values, in the same order.
   Bytes head, body;
   put8(head, 0x4C);
   put8(head, 32);
   put16(head, (unsigned)o->props.size());
   for (auto &p : o->props) {
     if (p.kind == 1) {
+      // Strong reference to a single object: the object gets its own storage; the property
+      // value is just that storage's name.
       std::string nm = mangle(p.name, p.pid, 32);
       p.data = utf16z(nm);
       int d = cfb.addDir(dir, nm, p.objs[0]->clsid);
       serialize(cfb, d, p.objs[0]);
     } else if (p.kind == 2 || p.kind == 3) {
+      // Strong-reference vector (2) or set (3): one storage per element, named "<base>{n}",
+      // plus an "<base> index" stream listing the elements. Sets also store each element's
+      // key (for definitions that is their AUID), so weak references can find them.
       std::string base = mangle(p.name, p.pid, 22);
       p.data = utf16z(base);
       Bytes idx;
@@ -605,10 +726,13 @@ void serialize(Cfb &cfb, int dir, Obj *o) {
       }
       cfb.addStream(dir, base + " index", idx);
     } else if (p.kind == 4) {
+      // Data stream (the embedded audio): a stream of its own, filled straight from the file.
       std::string nm = mangle(p.name, p.pid, 32);
       p.data = Bytes("\x55", 1) + utf16z(nm);
       cfb.addFileStream(dir, nm, p.file, p.off, p.size, p.prefix);
     }
+
+    // The entry for this property in the header part, its value in the body part.
     put16(head, p.pid);
     put16(head, p.fmt);
     put16(head, (unsigned)p.data.size());
@@ -624,6 +748,8 @@ struct WavData {
   int channels = 0, bits = 0, rate = 0;
 };
 
+// Finds the format and the PCM data of a WAV file. Only the "fmt " and "data" chunks matter;
+// everything else (bext, iXML, LIST ...) is skipped. Returns false for anything that isn't PCM WAV.
 bool wavData(const std::string &path, WavData *w) {
   FILE *f = fopen(path.c_str(), "rb");
   if (!f) return false;
@@ -718,15 +844,18 @@ bool extractChannel(const std::string &src, const WavData &w, int ch, const std:
   return ok;
 }
 
+// Path helpers: file name, file name without extension, folder.
 std::string baseName(const std::string &p) {
   size_t s = p.find_last_of("/\\");
   return s == std::string::npos ? p : p.substr(s + 1);
 }
+
 std::string stem(const std::string &p) {
   std::string b = baseName(p);
   size_t d = b.find_last_of('.');
   return d == std::string::npos ? b : b.substr(0, d);
 }
+
 std::string dirName(const std::string &p) {
   size_t s = p.find_last_of("/\\");
   return s == std::string::npos ? "." : p.substr(0, s);
@@ -757,8 +886,10 @@ std::vector<std::pair<double, double>> envPoints(std::vector<EnvPoint> pts, doub
   out.push_back({1.0, at(total)});
   std::vector<std::pair<double, double>> d;
   for (auto &x : out) {
-    if (!d.empty() && std::fabs(d.back().first - x.first) < 1e-12) d.back() = x;
-    else d.push_back(x);
+    if (!d.empty() && std::fabs(d.back().first - x.first) < 1e-12)
+      d.back() = x;
+    else
+      d.push_back(x);
   }
   return d;
 }
@@ -769,7 +900,10 @@ std::vector<std::pair<double, double>> envPoints(std::vector<EnvPoint> pts, doub
 
 AafSummary writeAaf(const Session &sessionIn, const std::string &path, const AafOptions &opt) {
   AafSummary sum;
-  // the guide mix goes on top, as a track of its own
+
+  // ---- the guide mix goes on top, as a track of its own ------------------------------------
+  // It is added to a copy of the session as an ordinary first track with one clip, so it runs
+  // through exactly the same code as every other track.
   Session withGuide;
   const Session *sp = &sessionIn;
   if (!opt.guidePath.empty()) {
@@ -795,6 +929,9 @@ AafSummary writeAaf(const Session &sessionIn, const std::string &path, const Aaf
     }
   }
   const Session &s = *sp;
+
+  // ---- basics -------------------------------------------------------------------------------
+  // Audio slots run at the sample rate, timecode slots at the frame rate (rounded: 29.97 -> 30).
   const int sr = s.sampleRate > 0 ? s.sampleRate : 48000;
   const int fps = std::max(1, (int)std::lround(s.fps));
   std::string tmp = opt.tmpDir.empty() ? dirName(path) : opt.tmpDir;
@@ -802,22 +939,42 @@ AafSummary writeAaf(const Session &sessionIn, const std::string &path, const Aaf
   Pool pool;
   Bytes now = timestamp();
 
+  // ---- object builders ------------------------------------------------------------------------
+  // Property ids (pid) and class codes are those of the AAF object specification. The ones used
+  // here:
+  //   classes   1800 ContentStorage, 3500 CompositionMob, 3600 MasterMob, 3700 SourceMob,
+  //             3b00 TimelineMobSlot, 0f00 Sequence, 1100 SourceClip, 0900 Filler,
+  //             1700 Transition, 0a00 OperationGroup, 3d00 ConstantValue, 3e00 VaryingValue,
+  //             1900 ControlPoint, 1400 Timecode, 2e00 TapeDescriptor, 2c00 WAVEDescriptor,
+  //             2300 EssenceData, 3f00 TaggedValue (comments)
+  //   mob       4401 MobID, 4402 Name, 4403 Slots, 4404 CreationTime, 4405 LastModified,
+  //             4406 UserComments, 4408 UsageCode, 4701 EssenceDescription
+  //   slot      4801 SlotID, 4802 SlotName, 4803 Segment, 4804 PhysicalTrackNumber,
+  //             4b01 EditRate, 4b02 Origin
+  //   component 0201 DataDefinition, 0202 Length
+  //   clip      1101 SourceID (the mob it plays), 1102 SourceMobSlotID, 1201 StartTime
+  // The ContentStorage holds every mob and every piece of embedded audio (EssenceData).
   Obj *content = pool.make("1800");
   Prop *mobs = &content->setOf(0x1901, "Mobs", 0x4401, 32);
-  // EssenceData after Mobs, as pyaaf2 writes them
+
+  // A mob goes into the Mobs set, keyed by its MobID (the pointer is fetched again each time,
+  // because adding a property can move the property list).
   auto addMob = [&](Obj *m, const Bytes &id) {
     mobs = &content->setOf(0x1901, "Mobs", 0x4401, 32);
     mobs->objs.push_back(m);
     mobs->keys.push_back(id);
   };
+  // Embedded audio goes into the EssenceData set, keyed by the id of the SourceMob that owns it.
   auto addEssence = [&](Obj *e, const Bytes &id) {
     Prop &es = content->setOf(0x1902, "EssenceData", 0x2701, 32);
     es.objs.push_back(e);
     es.keys.push_back(id);
   };
+  // Name, id and dates every mob carries.
   auto mobProps = [&](Obj *m, const std::string &name, const Bytes &id) {
     m->set(0x4402, utf16z(name)).set(0x4401, id).set(0x4405, now).set(0x4404, now);
   };
+  // A timeline slot (a track) on a mob: id, name, edit rate, what it plays, its track number.
   auto slot = [&](Obj *m, unsigned slotId, const std::string &name, long rate, Obj *seg, unsigned phys) {
     Obj *sl = pool.make("3b00");
     sl->set(0x4801, u32(slotId)).set(0x4802, utf16z(name)).set(0x4b02, i64(0)).set(0x4b01, rational(rate, 1));
@@ -826,12 +983,15 @@ AafSummary writeAaf(const Session &sessionIn, const std::string &path, const Aaf
     m->vec(0x4403, "Slots").objs.push_back(sl);
     return sl;
   };
+  // A clip that plays `length` units of slot `slotId` of mob `mobId`, starting at `start`.
+  // An all-zero mob id means "the original source ends here" (used on tape mobs).
   auto sourceClip = [&](long long length, const Bytes &mobId, unsigned slotId, long long start) {
     Obj *c = pool.make("1100");
     c->set(0x201, weak(TAG_DATADEF, DD_SOUND()), 0x02).set(0x202, i64(length));
     c->set(0x1201, i64(start)).set(0x1101, mobId).set(0x1102, u32(slotId));
     return c;
   };
+  // A timecode segment (12 hours long, non-drop) that starts at `start` frames.
   auto timecode = [&](long long start) {
     Obj *t = pool.make("1400");
     t->set(0x201, weak(TAG_DATADEF, DD_TIMECODE()), 0x02).set(0x202, i64((long long)fps * 3600 * 12));
@@ -839,7 +999,12 @@ AafSummary writeAaf(const Session &sessionIn, const std::string &path, const Aaf
     return t;
   };
 
-  // ---- media: one tape mob per source file (BWF timecode), one master + essence per channel
+  // ---- media -------------------------------------------------------------------------------
+  // For every source file and channel a clip plays, AAF wants a chain of three mobs:
+  //   MasterMob  (what the editor sees as the clip's media, e.g. "Rain.L")
+  //     -> SourceMob with the WAVEDescriptor and the embedded audio (EssenceData)
+  //       -> tape SourceMob with the file's BWF timecode (one per file, shared by its channels)
+  // masterFor() builds that chain once per (file, channel) and returns the MasterMob's id.
   struct Tape {
     Bytes id;
   };
@@ -849,10 +1014,14 @@ AafSummary writeAaf(const Session &sessionIn, const std::string &path, const Aaf
     auto key = std::make_pair(src.path, ch);
     auto it = masters.find(key);
     if (it != masters.end()) return it->second;
+
+    // the file's format; formats a mixer's DAW can't take stay out (the clip becomes a gap)
     WavData w;
     if (!wavData(src.path, &w) || (w.bits != 16 && w.bits != 24 && w.bits != 32 && w.bits != 8)) return Bytes();
     long long frames = (long long)(w.size / (uint64_t)((w.bits / 8) * w.channels));
     std::string base = baseName(src.path);
+
+    // the tape mob, once per file: slot 1 audio, slot 2 timecode
     Tape &tp = tapes[src.path];
     if (tp.id.empty()) {
       tp.id = newMobId();
@@ -864,7 +1033,9 @@ AafSummary writeAaf(const Session &sessionIn, const std::string &path, const Aaf
       tape->ref(0x4701, "EssenceDescription", pool.make("2e00"));
       addMob(tape, tp.id);
     }
-    // the channel's PCM: the file itself when mono, else one channel staged as raw PCM
+
+    // the channel's PCM: the file itself when mono, else one channel (or the downmix) staged as
+    // raw PCM in a temporary file next to the export (deleted when the AAF is written)
     std::string file = src.path;
     uint64_t off = w.off, size = (uint64_t)frames * (w.bits / 8) * w.channels;
     if (w.channels > 1 || ch < 0) {
@@ -876,10 +1047,17 @@ AafSummary writeAaf(const Session &sessionIn, const std::string &path, const Aaf
       off = 0;
       size = (uint64_t)frames * (w.bits / 8);
     }
+
+    // the media name the mixer sees: "Rain.L" / "Rain.R" for stereo, "Rain.3" for more channels
     std::string name = base;
-    if (ch < 0) name = stem(src.path) + ".mono";
-    else if (w.channels == 2) name = stem(src.path) + (ch == 0 ? ".L" : ".R");
-    else if (w.channels > 2) name = stem(src.path) + "." + std::to_string(ch + 1);
+    if (ch < 0)
+      name = stem(src.path) + ".mono";
+    else if (w.channels == 2)
+      name = stem(src.path) + (ch == 0 ? ".L" : ".R");
+    else if (w.channels > 2)
+      name = stem(src.path) + "." + std::to_string(ch + 1);
+
+    // the SourceMob that owns the audio
     Bytes srcId = newMobId(), mmId = newMobId();
     Obj *sm = pool.make("3700");
     mobProps(sm, name + ".PHYS", srcId);
@@ -906,10 +1084,14 @@ AafSummary writeAaf(const Session &sessionIn, const std::string &path, const Aaf
     desc->set(0x3004, weak(TAG_CONTAINER, CONTAINER_AAF()), 0x02).set(0x3005, weak(TAG_CODEC, CODEC_WAVE()), 0x02);
     sm->ref(0x4701, "EssenceDescription", desc);
     addMob(sm, srcId);
+
+    // the MasterMob the composition's clips point at
     Obj *mm = pool.make("3600");
     mobProps(mm, name, mmId);
     slot(mm, 1, "", sr, sourceClip(frames, srcId, 1, 0), 1);
     addMob(mm, mmId);
+
+    // the audio itself: header + PCM, streamed from the file when the AAF is written
     Obj *ed = pool.make("2300");
     ed->set(0x2701, srcId);
     ed->stream(0x2702, "Data", file, off, size, wav);
@@ -918,7 +1100,9 @@ AafSummary writeAaf(const Session &sessionIn, const std::string &path, const Aaf
     return mmId;
   };
 
-  // ---- the composition
+  // ---- the composition ---------------------------------------------------------------------
+  // The CompositionMob is the session: a timecode track (TC1) and one track per channel and lane.
+  // Its comments carry the export details and the plugin lists, which AAF can't carry as plugins.
   Bytes compId = newMobId();
   Obj *comp = pool.make("3500");
   mobProps(comp, s.name, compId);
@@ -944,7 +1128,8 @@ AafSummary writeAaf(const Session &sessionIn, const std::string &path, const Aaf
   slot(comp, 1, "TC1", fps, timecode(std::llround(s.offset * fps)), 1);
   addMob(comp, compId);
 
-  // unique track names: Pro Tools renames duplicates on import, Nuendo shows them twice
+  // ---- unique track names ------------------------------------------------------------------
+  // Pro Tools renames duplicates on import, Nuendo shows them twice: the second gets " (2)".
   std::map<std::string, int> seen;
   std::vector<std::string> uname;
   for (auto &t : s.tracks) {
@@ -953,25 +1138,34 @@ AafSummary writeAaf(const Session &sessionIn, const std::string &path, const Aaf
     if (k > 1) sum.renamed++;
   }
 
+  // ---- timeline builders -------------------------------------------------------------------
+  // A fade or crossfade: a Transition with a "Mono Audio Dissolve". In a sequence a transition
+  // overlaps the components on both sides of it by its length; `cut` is where the edit point is
+  // (0 = start: fade-in, len = end: fade-out, len/2 = centered crossfade).
   auto transition = [&](long long len, long long cut) {
     Obj *t = pool.make("1700");
     t->set(0x201, weak(TAG_DATADEF, DD_SOUND()), 0x02).set(0x202, i64(len)).set(0x1802, i64(cut));
     Obj *og = pool.make("0a00");
-    og->set(0x201, weak(TAG_DATADEF, DD_SOUND()), 0x02).set(0x202, i64(len)).set(0xb01, weak(TAG_OPDEF, OP_DISSOLVE()), 0x02);
+    og->set(0x201, weak(TAG_DATADEF, DD_SOUND()), 0x02)
+        .set(0x202, i64(len))
+        .set(0xb01, weak(TAG_OPDEF, OP_DISSOLVE()), 0x02);
     t->ref(0x1801, "OperationGroup", og);
     return t;
   };
+  // Silence between clips (and the room fades need on the silent side).
   auto filler = [&](long long len) {
     Obj *f = pool.make("0900");
     f->set(0x201, weak(TAG_DATADEF, DD_SOUND()), 0x02).set(0x202, i64(len));
     return f;
   };
+  // An effect (gain or pan) wrapped around one input segment.
   auto opGroup = [&](const Bytes &op, long long len, Obj *input) {
     Obj *og = pool.make("0a00");
     og->set(0x201, weak(TAG_DATADEF, DD_SOUND()), 0x02).set(0x202, i64(len)).set(0xb01, weak(TAG_OPDEF, op), 0x02);
     og->vec(0xb02, "InputSegments").objs.push_back(input);
     return og;
   };
+  // A fixed effect parameter (clip gain, track level, pan).
   auto constant = [&](Obj *og, const Bytes &param, double v) {
     Obj *c = pool.make("3d00");
     c->set(0x4c01, param).set(0x4d01, indirectRational(v));
@@ -979,6 +1173,8 @@ AafSummary writeAaf(const Session &sessionIn, const std::string &path, const Aaf
     ps.objs.push_back(c);
     ps.keys.push_back(param);
   };
+  // An automated effect parameter: control points at fractions (0..1) of the segment's length,
+  // straight lines between them (REAPER's square points arrive here as steps, see envPoints).
   auto varying = [&](Obj *og, const Bytes &param, const std::vector<std::pair<double, double>> &pts) {
     Obj *v = pool.make("3e00");
     v->set(0x4c01, param).set(0x4e01, weak(TAG_INTERP, INTERP_LINEAR()), 0x02);
@@ -992,6 +1188,9 @@ AafSummary writeAaf(const Session &sessionIn, const std::string &path, const Aaf
     ps.keys.push_back(param);
   };
 
+  // ---- the tracks ----------------------------------------------------------------------------
+  // Every REAPER track becomes one AAF track per channel (mono pairs .L / .R for stereo) and per
+  // lane (stacked clips go to "Name 2", "Name 3" ...). Folders without clips leave no track.
   unsigned slotId = 1, phys = 1;
   for (size_t ti = 0; ti < s.tracks.size(); ti++) {
     const Track &tr = s.tracks[ti];
@@ -999,13 +1198,20 @@ AafSummary writeAaf(const Session &sessionIn, const std::string &path, const Aaf
     if (!tl.empty()) sum.tracks++;
     for (size_t li = 0; li < tl.size(); li++) {
       auto &clips = tl[li];
+
+      // the lane is as wide as its widest clip (after the item channel modes)
       int nch = 1;
       for (auto *c : clips) nch = std::max(nch, c->channels());
       for (int ch = 0; ch < nch; ch++) {
+        // the track name: "Name", "Name.L" / "Name.R", lanes "Name 2"; Pro Tools: 31 characters
         std::string suffix = nch == 1 ? "" : (nch == 2 ? (ch ? ".R" : ".L") : "." + std::to_string(ch + 1));
         std::string base = li == 0 ? uname[ti] : uname[ti] + " " + std::to_string(li + 1);
         if (opt.nameLimit && (int)(base.size() + suffix.size()) > opt.nameLimit)
           base = base.substr(0, opt.nameLimit - suffix.size());
+
+        // The sequence: fillers, clips and transitions in order. `cur` is where the timeline
+        // stands, `total` the sequence's length (a transition overlaps its neighbours, so it
+        // counts negative).
         Obj *seq = pool.make("0f00");
         seq->set(0x201, weak(TAG_DATADEF, DD_SOUND()), 0x02);
         Prop *comps = &seq->vec(0x1001, "Components");
@@ -1016,7 +1222,9 @@ AafSummary writeAaf(const Session &sessionIn, const std::string &path, const Aaf
           comps->objs.push_back(o);
           total += isTransition ? -len : len;
         };
+
         for (auto *c : clips) {
+          // position and length in samples; `ov` > 0 when the clip overlaps the one before
           long long p = std::llround(c->position * sr), L = std::llround(c->length * sr);
           long long ov = prev ? cur - p : 0;
           if (ov > 0 && !opt.fades) {
@@ -1024,10 +1232,13 @@ AafSummary writeAaf(const Session &sessionIn, const std::string &path, const Aaf
             ov = 0;
           }
           if (ov > 0) {
+            // a crossfade: the overlap becomes a centered transition between the two clips
             ov = std::min(std::min(ov, L), prevLen);
             push(transition(ov, ov / 2), ov, true);
             sum.crossfades++;
           } else {
+            // a gap: the previous clip's fade-out, silence, this clip's fade-in. The filler is
+            // as long as the gap plus both fades, because the fade transitions overlap it.
             long long fo = (prev && opt.fades) ? std::min(std::llround(prev->fadeOut * sr), prevLen) : 0;
             long long fi = opt.fades ? std::min(std::llround(c->fadeIn * sr), L) : 0;
             long long gap = p - cur;
@@ -1041,6 +1252,9 @@ AafSummary writeAaf(const Session &sessionIn, const std::string &path, const Aaf
               sum.fades++;
             }
           }
+
+          // the clip: which source channel this track plays (after the item's channel mode),
+          // its media, its start inside the file and its gain
           auto cmap = c->chanmap();
           int srcch = cmap[std::min<size_t>(ch, cmap.size() - 1)];
           Bytes mm = masterFor(*c->source, srcch);
@@ -1063,6 +1277,8 @@ AafSummary writeAaf(const Session &sessionIn, const std::string &path, const Aaf
           prev = c;
           prevLen = L;
         }
+
+        // the last clip's fade-out needs a filler to fade into
         if (opt.fades && prev && prev->fadeOut > 0) {
           long long fo = std::min(std::llround(prev->fadeOut * sr), prevLen);
           if (fo > 0) {
@@ -1073,7 +1289,9 @@ AafSummary writeAaf(const Session &sessionIn, const std::string &path, const Aaf
         }
         seq->set(0x202, i64(total));
 
-        // track pan (inside) and level (outside)
+        // Track pan (inside) and level (outside), as OperationGroups around the sequence, the
+        // way Avid writes them. AAF pan: 0 left, 0.5 center, 1 right. A stereo pair is panned
+        // hard left / right; folder faders above the track are multiplied into its level.
         Obj *node = seq;
         double totalS = double(total) / sr;
         if (nch == 2 || (nch == 1 && (!tr.panEnv.empty() || std::fabs(tr.pan) > 1e-6))) {
@@ -1104,12 +1322,16 @@ AafSummary writeAaf(const Session &sessionIn, const std::string &path, const Aaf
           sum.trackGains++;
           node = og;
         }
+
         slot(comp, ++slotId, base + suffix, sr, node, phys++);
       }
     }
   }
 
-  // ---- the file: template (object model, dictionary, header) + our content
+  // ---- the file -------------------------------------------------------------------------------
+  // The template brings the object model (MetaDictionary), the dictionary, the header and the
+  // weak-reference table, exactly as pyaaf2 wrote them. Only the header's LastModified date is
+  // set to now. Our ContentStorage goes under the header as "Content-3b03".
   Cfb cfb;
   std::map<std::string, int> dirs{{"/", 0}};
   for (auto &e : kAafTemplate) {

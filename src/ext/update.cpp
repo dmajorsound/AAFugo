@@ -29,9 +29,9 @@ extern char **environ;
 
 namespace aafugo {
 
-// Where the newest release (betas included) comes from, in this order. All three answer in the shape of GitHub's API
-// ("tag_name", "html_url", "assets"). GitHub's API allows only 60 requests an hour per internet connection (a whole
-// school shares one), so it is the last resort: the first two are plain files that have no such limit.
+// Where the newest release (betas included) comes from, in this order. All three answer in the shape of GitHub's
+// API ("tag_name", "html_url", "assets"). GitHub's API allows only 60 requests an hour per internet connection (a
+// whole school shares one), so it is the last resort: the first two are plain files that have no such limit.
 struct Source {
   const char *host;
   const char *path;
@@ -42,33 +42,47 @@ static const Source kSources[] = {
     {"api.github.com", "/repos/dmajorsound/AAFugo/releases?per_page=1"},
 };
 
+// State of the update check. It runs on a background thread while REAPER's menu code reads
+// it on the main thread: simple flags are atomics, the strings are guarded by g_mu.
+//   g_state: 0 still checking, 1 a newer version is out, 2 nothing newer (or no connection)
+//   g_tag / g_url / g_asset: version tag, release page, installer for this system ("" if none)
 static std::atomic<int> g_state{0};
 static std::atomic<bool> g_started{false};
 static std::mutex g_mu;
 static std::string g_tag, g_url, g_asset;
-// the download
+
+// State of the download: g_dl 0 idle, 1 running, 2 done, 3 failed. Bytes received and the
+// expected size drive the percentage in the menu. g_folder is where installers are saved.
 static std::atomic<int> g_dl{0};
 static std::atomic<long long> g_dlGot{0}, g_dlTotal{0};
 static std::string g_dlPath, g_dlError, g_folder;
+
+// Only files from our own GitHub releases are ever downloaded.
 static const char *kAssetBase = "https://github.com/dmajorsound/AAFugo/releases/download/";
 
 #ifdef _WIN32
+
+// GET the newest release from one source (see kSources) into *out (WinHTTP on Windows, libcurl elsewhere,
+// nothing where neither exists). The check never blocks REAPER: it runs on its own thread.
 static bool fetch(const Source &src, std::string *out) {
   bool ok = false;
   HINTERNET s = WinHttpOpen(L"AAFUGO/" AAFUGO_VERSION_STRING, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
                             WINHTTP_NO_PROXY_BYPASS, 0);
   if (!s) return false;
   WinHttpSetTimeouts(s, 4000, 4000, 4000, 6000);
-  const std::wstring whost(src.host, src.host + strlen(src.host)), wpath(src.path, src.path + strlen(src.path));  // (ASCII only)
+
+  // WinHTTP wants wide strings; host and path are plain ASCII.
+  const std::wstring whost(src.host, src.host + strlen(src.host)), wpath(src.path, src.path + strlen(src.path));
   HINTERNET c = WinHttpConnect(s, whost.c_str(), INTERNET_DEFAULT_HTTPS_PORT, 0);
-  HINTERNET r = c ? WinHttpOpenRequest(c, L"GET", wpath.c_str(), NULL, WINHTTP_NO_REFERER,
-                                       WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE)
+  HINTERNET r = c ? WinHttpOpenRequest(c, L"GET", wpath.c_str(), NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+                                       WINHTTP_FLAG_SECURE)
                   : NULL;
-  if (r && WinHttpSendRequest(r, L"Accept: application/vnd.github+json\r\n", (DWORD)-1L, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+  if (r &&
+      WinHttpSendRequest(r, L"Accept: application/vnd.github+json\r\n", (DWORD)-1L, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
       WinHttpReceiveResponse(r, NULL)) {
     DWORD code = 0, sz = sizeof(code);
-    WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &code, &sz,
-                        WINHTTP_NO_HEADER_INDEX);
+    WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &code,
+                        &sz, WINHTTP_NO_HEADER_INDEX);
     if (code == 200) {
       DWORD avail = 0;
       while (WinHttpQueryDataAvailable(r, &avail) && avail && out->size() < 2000000) {
@@ -85,13 +99,18 @@ static bool fetch(const Source &src, std::string *out) {
   WinHttpCloseHandle(s);
   return ok;
 }
+
 #elif defined(AAFUGO_HAVE_CURL)
+
+// libcurl callback: append the received bytes to the string.
 static size_t curlWrite(char *p, size_t a, size_t b, void *u) {
   std::string *s = (std::string *)u;
   if (s->size() > 2000000) return 0;
   s->append(p, a * b);
   return a * b;
 }
+
+// The release check with libcurl (macOS): short timeouts, so a missing network never shows.
 static bool fetch(const Source &src, std::string *out) {
   CURL *c = curl_easy_init();
   if (!c) return false;
@@ -113,8 +132,12 @@ static bool fetch(const Source &src, std::string *out) {
   curl_easy_cleanup(c);
   return rc == CURLE_OK && code == 200 && !out->empty();
 }
+
 #else
-static bool fetch(const Source &, std::string *) { return false; }
+static bool fetch(const Source &, std::string *) {
+  return false;
+}
+
 #endif
 
 // the first "key": "value" in the JSON text
@@ -131,15 +154,17 @@ static std::string jsonString(const std::string &js, const char *key) {
   return js.substr(p + 1, e - p - 1);
 }
 
+// "v0.2.10-beta" -> {0, 2, 10}: version numbers compared part by part, not as text.
 static std::vector<int> versionParts(const std::string &v) {
   std::vector<int> r;
   int cur = -1;
   for (char ch : v) {
-    if (ch >= '0' && ch <= '9') cur = (cur < 0 ? 0 : cur * 10) + (ch - '0');
+    if (ch >= '0' && ch <= '9')
+      cur = (cur < 0 ? 0 : cur * 10) + (ch - '0');
     else if (cur >= 0) {
       r.push_back(cur);
       cur = -1;
-      if (ch != '.') break; // "0.7.0-beta": stop at the suffix
+      if (ch != '.') break;  // "0.7.0-beta": stop at the suffix
     }
   }
   if (cur >= 0) r.push_back(cur);
@@ -147,27 +172,33 @@ static std::vector<int> versionParts(const std::string &v) {
   return r;
 }
 
+// Is the release `tag` newer than this build (AAFUGO_VERSION_STRING)?
 static bool newer(const std::string &tag) {
   std::vector<int> a = versionParts(tag), b = versionParts(AAFUGO_VERSION_STRING);
   return a > b;
 }
 
+// Starts the background check (once per REAPER session).
 void updateCheckStart() {
-  if (g_started.exchange(true)) return; // once per REAPER session
+  if (g_started.exchange(true)) return;  // once per REAPER session
   std::thread([]() {
+    // Ask the sources in order until one answers with a release.
+    // No answer from any of them: stay quiet, the user sees nothing.
     std::string js;
     bool got = false;
     for (const Source &src : kSources) {
       js.clear();
-      if (fetch(src, &js) && js.find("\"tag_name\"") != std::string::npos) {   // a release: done
+      if (fetch(src, &js) && js.find("\"tag_name\"") != std::string::npos) {
         got = true;
         break;
-      }                                                                         // else: this source doesn't answer, the next one
+      }
     }
     if (!got) {
       g_state = 2;
       return;
     }
+
+    // Only a version newer than the one running counts, and only with a real github.com page.
     std::string tag = jsonString(js, "tag_name"), url = jsonString(js, "html_url");
     if (tag.empty() || !newer(tag) || url.compare(0, 19, "https://github.com/") != 0) {
       g_state = 2;
@@ -175,7 +206,8 @@ void updateCheckStart() {
     }
     // the installer for this system among the release's files (newest release only: per_page=1)
     std::string asset;
-    for (size_t p = js.find("\"browser_download_url\""); p != std::string::npos; p = js.find("\"browser_download_url\"", p + 1)) {
+    for (size_t p = js.find("\"browser_download_url\""); p != std::string::npos;
+         p = js.find("\"browser_download_url\"", p + 1)) {
       std::string u = jsonString(js.substr(p), "browser_download_url");
       if (u.compare(0, strlen(kAssetBase), kAssetBase) != 0 || u.find("uninstall") != std::string::npos) continue;
 #ifdef _WIN32
@@ -190,6 +222,8 @@ void updateCheckStart() {
         break;
       }
     }
+
+    // Publish the result for the menu.
     {
       std::lock_guard<std::mutex> l(g_mu);
       g_tag = tag;
@@ -200,6 +234,7 @@ void updateCheckStart() {
   }).detach();
 }
 
+// 0 still checking or failed, 1 newer version (tag and release page filled in), 2 up to date.
 int updateCheckState(std::string *tag, std::string *url) {
   int s = g_state.load();
   if (s == 1) {
@@ -216,11 +251,13 @@ void updateSetAssetForTest(const std::string &url) {
   g_asset = url;
 }
 
+// The installer for this system from the latest release, or "" (Linux, or not found).
 std::string updateAssetUrl() {
   std::lock_guard<std::mutex> l(g_mu);
   return g_asset;
 }
 
+// Where downloads go: the chosen folder, else ~/Downloads (Windows: %USERPROFILE%\\Downloads).
 std::string updateFolder() {
   {
     std::lock_guard<std::mutex> l(g_mu);
@@ -236,8 +273,13 @@ std::string updateFolder() {
 }
 
 static void (*g_saveFolder)(const std::string &) = nullptr;
-void setUpdateFolderSaver(void (*save)(const std::string &dir)) { g_saveFolder = save; }
 
+// The extension hands in a function that keeps the chosen folder (REAPER's ExtState).
+void setUpdateFolderSaver(void (*save)(const std::string &dir)) {
+  g_saveFolder = save;
+}
+
+// Sets the download folder; `save` also stores it for the next session.
 void setUpdateFolder(const std::string &dir, bool save) {
   {
     std::lock_guard<std::mutex> l(g_mu);
@@ -247,6 +289,8 @@ void setUpdateFolder(const std::string &dir, bool save) {
 }
 
 #ifdef _WIN32
+
+// File helpers per platform: UTF-8 paths become wide strings on Windows.
 static std::wstring wide(const std::string &s) {
   int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, NULL, 0);
   std::wstring w((size_t)std::max(n, 1), L'\0');
@@ -254,11 +298,19 @@ static std::wstring wide(const std::string &s) {
   w.resize(wcslen(w.c_str()));
   return w;
 }
-static FILE *openOut(const std::string &path) { return _wfopen(wide(path).c_str(), L"wb"); }
+
+static FILE *openOut(const std::string &path) {
+  return _wfopen(wide(path).c_str(), L"wb");
+}
+
 static bool moveOver(const std::string &from, const std::string &to) {
   return MoveFileExW(wide(from).c_str(), wide(to).c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
 }
-static void removeFile(const std::string &p) { DeleteFileW(wide(p).c_str()); }
+
+static void removeFile(const std::string &p) {
+  DeleteFileW(wide(p).c_str());
+}
+
 // GET with redirects (github.com sends the file from its download servers), into `f`
 static bool download(const std::string &url, FILE *f, std::string *err) {
   URL_COMPONENTSW uc;
@@ -281,18 +333,25 @@ static bool download(const std::string &url, FILE *f, std::string *err) {
     *err = "no connection";
     return false;
   }
+
+  // Open the request. WinHTTP follows github.com's redirect to its download servers on its own.
   WinHttpSetTimeouts(s, 10000, 10000, 15000, 30000);
   HINTERNET c = WinHttpConnect(s, host, uc.nPort, 0);
-  HINTERNET r = c ? WinHttpOpenRequest(c, L"GET", path, NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE)
+  HINTERNET r = c ? WinHttpOpenRequest(c, L"GET", path, NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+                                       WINHTTP_FLAG_SECURE)
                   : NULL;
-  if (r && WinHttpSendRequest(r, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) && WinHttpReceiveResponse(r, NULL)) {
+  if (r && WinHttpSendRequest(r, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+      WinHttpReceiveResponse(r, NULL)) {
     DWORD code = 0, sz = sizeof(code);
-    WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &code, &sz,
-                        WINHTTP_NO_HEADER_INDEX);
+    WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &code,
+                        &sz, WINHTTP_NO_HEADER_INDEX);
+
+    // Read the expected size, then copy the body into the file in 64 KB blocks.
     if (code == 200) {
       wchar_t len[32];
       DWORD lsz = sizeof(len);
-      if (WinHttpQueryHeaders(r, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_HEADER_NAME_BY_INDEX, len, &lsz, WINHTTP_NO_HEADER_INDEX))
+      if (WinHttpQueryHeaders(r, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_HEADER_NAME_BY_INDEX, len, &lsz,
+                              WINHTTP_NO_HEADER_INDEX))
         g_dlTotal = _wtoi64(len);
       ok = true;
       std::vector<char> buf(1 << 16);
@@ -320,20 +379,36 @@ static bool download(const std::string &url, FILE *f, std::string *err) {
   WinHttpCloseHandle(s);
   return ok;
 }
+
 #else
-static FILE *openOut(const std::string &path) { return fopen(path.c_str(), "wb"); }
-static bool moveOver(const std::string &from, const std::string &to) { return rename(from.c_str(), to.c_str()) == 0; }
-static void removeFile(const std::string &p) { unlink(p.c_str()); }
+static FILE *openOut(const std::string &path) {
+  return fopen(path.c_str(), "wb");
+}
+
+static bool moveOver(const std::string &from, const std::string &to) {
+  return rename(from.c_str(), to.c_str()) == 0;
+}
+
+static void removeFile(const std::string &p) {
+  unlink(p.c_str());
+}
+
 #ifdef AAFUGO_HAVE_CURL
+
+// libcurl callbacks: write to the .part file, report progress, stop when asked.
 static size_t curlFile(char *p, size_t a, size_t b, void *u) {
   size_t n = fwrite(p, a, b, (FILE *)u) * a;
   g_dlGot += (long long)n;
   return n;
 }
+
 static int curlProgress(void *, curl_off_t total, curl_off_t, curl_off_t, curl_off_t) {
   if (total > 0) g_dlTotal = (long long)total;
   return 0;
 }
+
+// The same download with libcurl (macOS). Redirects are followed; a transfer that stalls
+// below 512 bytes per second for 30 seconds is given up.
 static bool download(const std::string &url, FILE *f, std::string *err) {
   CURL *c = curl_easy_init();
   if (!c) {
@@ -342,9 +417,9 @@ static bool download(const std::string &url, FILE *f, std::string *err) {
   }
   curl_easy_setopt(c, CURLOPT_URL, url.c_str());
   curl_easy_setopt(c, CURLOPT_USERAGENT, "AAFUGO/" AAFUGO_VERSION_STRING);
-  curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L); // github.com sends the file from its download servers
+  curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);  // github.com sends the file from its download servers
   curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 10L);
-  curl_easy_setopt(c, CURLOPT_LOW_SPEED_LIMIT, 512L); // stalled for 30 s: give up
+  curl_easy_setopt(c, CURLOPT_LOW_SPEED_LIMIT, 512L);  // stalled for 30 s: give up
   curl_easy_setopt(c, CURLOPT_LOW_SPEED_TIME, 30L);
   curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
   curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, curlFile);
@@ -355,15 +430,19 @@ static bool download(const std::string &url, FILE *f, std::string *err) {
   long code = 0;
   curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &code);
   curl_easy_cleanup(c);
-  if (rc != CURLE_OK) *err = curl_easy_strerror(rc);
-  else if (code != 200) *err = "GitHub answered " + std::to_string(code);
+  if (rc != CURLE_OK)
+    *err = curl_easy_strerror(rc);
+  else if (code != 200)
+    *err = "GitHub answered " + std::to_string(code);
   return rc == CURLE_OK && code == 200;
 }
+
 #else
 static bool download(const std::string &, FILE *, std::string *err) {
   *err = "downloads are not available here";
   return false;
 }
+
 #endif
 // runs a program and waits for it (no shell: every argument stays one argument)
 [[maybe_unused]] static int run(std::vector<std::string> args) {
@@ -376,8 +455,11 @@ static bool download(const std::string &, FILE *, std::string *err) {
   waitpid(pid, &st, 0);
   return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
 }
+
 #endif
 
+// Opens the downloaded installer: on the Mac the .dmg is mounted quietly and "Install AAFUGO.pkg"
+// opened (else the .dmg itself), on Windows the setup is started. No shell is involved.
 void openInstaller(const std::string &path) {
   if (path.empty()) return;
 #ifdef _WIN32
@@ -399,27 +481,39 @@ void openInstaller(const std::string &path) {
 #endif
 }
 
+// Starts the download in the background; with `install` the installer opens when it is complete.
+// The file is written as <name>.part and only renamed when its size matches Content-Length.
 void updateDownloadStart(bool install) {
   int idle = 0, failed = 3;
-  if (!g_dl.compare_exchange_strong(idle, 1) && !g_dl.compare_exchange_strong(failed, 1)) return; // one at a time
+  if (!g_dl.compare_exchange_strong(idle, 1) && !g_dl.compare_exchange_strong(failed, 1)) return;  // one at a time
   std::string url = updateAssetUrl(), dir = updateFolder();
   g_dlGot = 0;
   g_dlTotal = 0;
+
+  // The download runs on its own thread; the menu polls updateDownloadState for progress.
   std::thread([url, dir, install]() {
     std::string err, path;
-    if (url.compare(0, strlen(kAssetBase), kAssetBase) != 0) err = "no installer for this system";
-    else if (dir.empty()) err = "no download folder";
+    if (url.compare(0, strlen(kAssetBase), kAssetBase) != 0)
+      err = "no installer for this system";
+    else if (dir.empty())
+      err = "no download folder";
     else {
       path = dir + "/" + url.substr(url.find_last_of('/') + 1);
       std::string part = path + ".part";
+
+      // Write into "<name>.part" first. Only a complete file gets the real name, so a broken
+      // download can never be mistaken for an installer.
       FILE *f = openOut(part);
-      if (!f) err = "could not write to " + dir;
+      if (!f)
+        err = "could not write to " + dir;
       else {
         bool ok = download(url, f, &err);
         if (fclose(f) != 0 && ok) {
           ok = false;
           err = "could not write the file";
         }
+
+        // The server told us the size: anything less is a cut-off download.
         if (ok && g_dlTotal > 0 && g_dlGot != g_dlTotal) {
           ok = false;
           err = "the download is incomplete";
@@ -433,6 +527,8 @@ void updateDownloadStart(bool install) {
     }
     {
       std::lock_guard<std::mutex> l(g_mu);
+
+      // Publish the result: the installer's path, or the reason it failed.
       g_dlPath = err.empty() ? path : std::string();
       g_dlError = err;
     }
@@ -441,6 +537,8 @@ void updateDownloadStart(bool install) {
   }).detach();
 }
 
+// 0 idle, 1 downloading (*progress 0..1, or -1 when the size is unknown), 2 done (*path),
+// 3 failed (*err).
 int updateDownloadState(double *progress, std::string *path, std::string *error) {
   int s = g_dl.load();
   if (progress) {
@@ -453,6 +551,7 @@ int updateDownloadState(double *progress, std::string *path, std::string *error)
   return s;
 }
 
+// Opens a GitHub page in the default browser (only github.com addresses are accepted).
 void openWebPage(const std::string &url) {
   if (url.compare(0, 19, "https://github.com/") != 0) return;
   for (char ch : url)
@@ -479,6 +578,7 @@ void openWebPage(const std::string &url) {
 #endif
 }
 
+// Shows the downloaded file in Finder / Explorer.
 void revealInFileBrowser(const std::string &path) {
   if (path.empty()) return;
 #ifdef _WIN32
@@ -498,7 +598,7 @@ void revealInFileBrowser(const std::string &path) {
   std::string dir = path.substr(0, path.find_last_of('/') == std::string::npos ? 0 : path.find_last_of('/'));
   char *argv[] = {(char *)tool, (char *)dir.c_str(), NULL};
 #endif
-  pid_t pid; // no shell: the path is one argument, whatever it holds
+  pid_t pid;  // no shell: the path is one argument, whatever it holds
   if (posix_spawnp(&pid, tool, NULL, NULL, argv, environ) == 0) {
     std::thread([pid]() {
       int st;
@@ -508,4 +608,4 @@ void revealInFileBrowser(const std::string &path) {
 #endif
 }
 
-} // namespace aafugo
+}  // namespace aafugo

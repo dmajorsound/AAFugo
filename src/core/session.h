@@ -26,8 +26,8 @@ struct Source {
 };
 
 struct Plugin {
-  std::string name;   // "VST: ReaEQ (Cockos)", "JS: loser/Saturation"
-  std::string type;   // VST, VST3, AU, JS, CLAP, DX, LV2
+  std::string name;  // "VST: ReaEQ (Cockos)", "JS: loser/Saturation"
+  std::string type;  // VST, VST3, AU, JS, CLAP, DX, LV2
   bool bypassed = false;
   bool offline = false;
   std::string preset;
@@ -63,13 +63,13 @@ struct EnvPoint {
 
 struct Track {
   std::string name;
-  double volume = 1.0;               // fader, linear (VOLPAN)
-  double pan = 0.0;                  // -1 left .. +1 right (VOLPAN)
-  double folderGain = 1.0;           // product of the folder faders above
-  bool folderAutomation = false;     // a folder above has volume or pan automation (not carried)
+  double volume = 1.0;                                     // fader, linear (VOLPAN)
+  double pan = 0.0;                                        // -1 left .. +1 right (VOLPAN)
+  double folderGain = 1.0;                                 // product of the folder faders above
+  bool folderAutomation = false;                           // a folder above has volume or pan automation (not carried)
   std::vector<std::pair<std::string, double>> folderPans;  // non-center folder pans (no equivalent)
-  std::vector<EnvPoint> volEnv;      // active volume envelope (amplitude)
-  std::vector<EnvPoint> panEnv;      // active pan envelope, -1 left .. +1 right
+  std::vector<EnvPoint> volEnv;                            // active volume envelope (amplitude)
+  std::vector<EnvPoint> panEnv;                            // active pan envelope, -1 left .. +1 right
   int index = 0;
   std::vector<Clip> clips;
   int channels = 1;
