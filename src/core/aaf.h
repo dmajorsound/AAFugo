@@ -17,6 +17,10 @@ struct AafOptions {
   bool gains = true;      // clip gain
   bool comments = true;   // plugin lists as AAF comments
   std::string tmpDir;     // where split channels are staged (default: next to the AAF)
+  // a stereo guide mix of the session, written as the top track (NAME.L / NAME.R)
+  std::string guidePath;  // rendered WAV; empty = no guide
+  double guidePos = 0;    // project time where it starts (the video's start)
+  std::string guideName = "Guide";
 };
 
 struct AafSummary {
@@ -24,6 +28,7 @@ struct AafSummary {
   std::string error;
   int tracks = 0, clips = 0, fades = 0, crossfades = 0, gains = 0;
   int pans = 0, trackGains = 0, panAutomation = 0, volumeAutomation = 0, renamed = 0;
+  bool guide = false;
   long long bytes = 0;
 };
 

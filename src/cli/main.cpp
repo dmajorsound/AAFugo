@@ -5,6 +5,7 @@
 //   aafugo-cli <session.rpp> <out dir> [dawproject|aaf|aaf-pt]
 // Prints the Pre-Flight list, writes <name>_sorted.rpp (non-audio sorted out) and the export.
 
+#include <cstdlib>
 #include <cstdio>
 #include <fstream>
 #include <sstream>
@@ -49,6 +50,8 @@ int main(int argc, char **argv) {
       std::string p = out + "/" + s.name + (pt ? "_ProTools.aaf" : "_Nuendo-Cubase.aaf");
       aafugo::AafOptions o;
       if (pt) o.nameLimit = 31;
+      if (argc > 4) o.guidePath = argv[4];  // test: a stereo WAV as the guide, at argv[5] seconds
+      if (argc > 5) o.guidePos = std::atof(argv[5]);
       auto r = aafugo::writeAaf(s, p, o);
       if (!r.ok) {
         std::fprintf(stderr, "error: %s\n", r.error.c_str());

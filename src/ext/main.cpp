@@ -68,6 +68,10 @@ extern char **environ;
 #define REAPERAPI_WANT_GetTakeNumStretchMarkers
 #define REAPERAPI_WANT_Main_SaveProjectEx
 #define REAPERAPI_WANT_Undo_DoUndo2
+#define REAPERAPI_WANT_GetSetProjectInfo
+#define REAPERAPI_WANT_GetSetProjectInfo_String
+#define REAPERAPI_WANT_GetMediaItemInfo_Value
+#define REAPERAPI_WANT_GetProjectLength
 #include "../../third_party/reaper-sdk/sdk/reaper_plugin.h"
 #include "../../third_party/reaper-sdk/sdk/reaper_plugin_functions.h"
 
@@ -157,6 +161,61 @@ static bool renderedCopy(const std::string &projFile, std::string *copy, int *co
   return true;
 }
 
+// The video's place on the timeline: the first unmuted video item. false: no video in the session.
+static bool videoRange(double *start, double *end) {
+  for (int i = 0; i < CountMediaItems(nullptr); i++) {
+    MediaItem *it = GetMediaItem(nullptr, i);
+    MediaItem_Take *tk = GetActiveTake(it);
+    if (!tk || GetMediaItemInfo_Value(it, "B_MUTE") != 0) continue;
+    PCM_source *src = GetMediaItemTake_Source(tk);
+    char type[64] = "";
+    if (src) GetMediaSourceType(src, type, sizeof type);
+    if (!strcmp(type, "VIDEO")) {
+      *start = GetMediaItemInfo_Value(it, "D_POSITION");
+      *end = *start + GetMediaItemInfo_Value(it, "D_LENGTH");
+      return *end > *start;
+    }
+  }
+  return false;
+}
+
+// Renders the master mix (stereo WAV, project sample rate) of start..end into dir/name.wav with
+// REAPER's renderer, then puts the user's render settings back as they were.
+static bool renderGuide(const fs::path &dir, const std::string &name, double start, double end, int sr, std::string *out) {
+  const char *nums[] = {"RENDER_SETTINGS", "RENDER_BOUNDSFLAG", "RENDER_CHANNELS", "RENDER_SRATE", "RENDER_STARTPOS",
+                        "RENDER_ENDPOS",   "RENDER_TAILFLAG",   "RENDER_ADDTOPROJ", "RENDER_DITHER"};
+  const char *strs[] = {"RENDER_FILE", "RENDER_PATTERN", "RENDER_FORMAT"};
+  double saved[9];
+  std::string savedS[3];
+  for (int i = 0; i < 9; i++) saved[i] = GetSetProjectInfo(nullptr, nums[i], 0, false);
+  for (int i = 0; i < 3; i++) {
+    std::vector<char> b(65536, 0);
+    GetSetProjectInfo_String(nullptr, strs[i], b.data(), false);
+    savedS[i] = b.data();
+  }
+  GetSetProjectInfo(nullptr, "RENDER_SETTINGS", 0, true);   // master mix
+  GetSetProjectInfo(nullptr, "RENDER_BOUNDSFLAG", 0, true); // custom time range
+  GetSetProjectInfo(nullptr, "RENDER_STARTPOS", start, true);
+  GetSetProjectInfo(nullptr, "RENDER_ENDPOS", end, true);
+  GetSetProjectInfo(nullptr, "RENDER_CHANNELS", 2, true);
+  GetSetProjectInfo(nullptr, "RENDER_SRATE", sr, true);
+  GetSetProjectInfo(nullptr, "RENDER_TAILFLAG", 0, true);
+  GetSetProjectInfo(nullptr, "RENDER_ADDTOPROJ", 0, true);
+  std::string d = dir.string(), n = name, fmt = "evaw";  // WAV, REAPER's default WAV settings
+  GetSetProjectInfo_String(nullptr, "RENDER_FILE", (char *)d.c_str(), true);
+  GetSetProjectInfo_String(nullptr, "RENDER_PATTERN", (char *)n.c_str(), true);
+  GetSetProjectInfo_String(nullptr, "RENDER_FORMAT", (char *)fmt.c_str(), true);
+  fs::path target = dir / (name + ".wav");
+  std::error_code ec;
+  fs::remove(target, ec);
+  Main_OnCommand(42230, 0);  // File: Render project, using the most recent render settings, auto-close render dialog
+  for (int i = 0; i < 9; i++) GetSetProjectInfo(nullptr, nums[i], saved[i], true);
+  for (int i = 0; i < 3; i++) GetSetProjectInfo_String(nullptr, strs[i], (char *)savedS[i].c_str(), true);
+  if (!fs::exists(target, ec)) return false;
+  *out = target.string();
+  return true;
+}
+
 static void exportSession(Target target) {
   char fn[4096] = "";
   EnumProjects(-1, fn, sizeof fn);
@@ -223,6 +282,18 @@ static void exportSession(Target target) {
     aafugo::AafOptions o;
     if (target == PROTOOLS_AAF) o.nameLimit = 31;
     o.tmpDir = dir.string();
+    // the stereo guide mix, exactly as long as the video (no video: the whole project)
+    double gs = 0, ge = 0;
+    bool video = videoRange(&gs, &ge);
+    if (!video) {
+      gs = 0;
+      ge = GetProjectLength(nullptr);
+    }
+    std::string guide;
+    if (ge > gs && renderGuide(dir, s.name + "_Guide", gs, ge, s.sampleRate, &guide)) {
+      o.guidePath = guide;
+      o.guidePos = gs;
+    }
     aafugo::AafSummary r = aafugo::writeAaf(s, out.string(), o);
     if (!r.ok) {
       ShowMessageBox(("Export failed: " + r.error).c_str(), kTitle, 0);
@@ -232,6 +303,9 @@ static void exportSession(Target target) {
              "%d tracks, %d clips, %d fades, %d crossfades, %d clip gains.\nPan: %d tracks, automated on %d. Volume automation on %d tracks.%s",
              r.tracks, r.clips, r.fades, r.crossfades, r.gains, r.pans, r.panAutomation, r.volumeAutomation,
              r.renamed ? "\nDuplicate track names got a number." : "");
+    std::string g = r.guide ? (video ? "\nStereo guide mix on top, as long as the video." : "\nStereo guide mix on top (no video found: the whole project).")
+                            : "\nThe guide mix could not be rendered.";
+    strncat(b, g.c_str(), sizeof b - strlen(b) - 1);
   }
   ShowMessageBox(("Cheers. Your session is on its way.\n\n" + out.string() + "\n\n" + b).c_str(), kTitle, 0);
 }

@@ -767,8 +767,34 @@ std::vector<std::pair<double, double>> envPoints(std::vector<EnvPoint> pts, doub
 
 // ------------------------------------------------------------------ the writer
 
-AafSummary writeAaf(const Session &s, const std::string &path, const AafOptions &opt) {
+AafSummary writeAaf(const Session &sessionIn, const std::string &path, const AafOptions &opt) {
   AafSummary sum;
+  // the guide mix goes on top, as a track of its own
+  Session withGuide;
+  const Session *sp = &sessionIn;
+  if (!opt.guidePath.empty()) {
+    auto src = std::make_shared<Source>();
+    src->path = opt.guidePath;
+    src->exists = true;
+    src->isWav = true;
+    probeWav(*src);
+    if (src->frames > 0) {
+      withGuide = sessionIn;
+      Track g;
+      g.name = opt.guideName;
+      g.channels = src->channels;
+      Clip c;
+      c.name = opt.guideName;
+      c.position = opt.guidePos;
+      c.length = src->duration();
+      c.source = src;
+      g.clips.push_back(c);
+      withGuide.tracks.insert(withGuide.tracks.begin(), g);
+      sp = &withGuide;
+      sum.guide = true;
+    }
+  }
+  const Session &s = *sp;
   const int sr = s.sampleRate > 0 ? s.sampleRate : 48000;
   const int fps = std::max(1, (int)std::lround(s.fps));
   std::string tmp = opt.tmpDir.empty() ? dirName(path) : opt.tmpDir;

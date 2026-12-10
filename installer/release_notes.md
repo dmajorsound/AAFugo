@@ -10,7 +10,7 @@
 
 AAFUGO hands a REAPER session to the mixer.
 
-**Beta 0.2.2** – the AAF export now opens in Pro Tools and Nuendo (the files lacked the AAF signature; audio is embedded as WAVE, as Nuendo writes it). Everything is in **Extensions › dmajorsound › AAFUGO** (shared with OLAAF):
+**Beta 0.2.3** – new: a **stereo guide mix** on top of every AAF, rendered by REAPER exactly as long as the video (no video: the whole project), also saved as *<name>_Guide.wav*. The AAF opens in Pro Tools and Nuendo. Everything is in **Extensions › dmajorsound › AAFUGO** (shared with OLAAF):
 - **Export AAF for Pro Tools…** and **Export AAF for Nuendo / Cubase…** – audio embedded, fades and crossfades, clip gain, track volume and pan including automation, BWF timecode, the item channel modes (mono, left, right, reverse). Stereo goes out as mono pairs NAME.L / NAME.R, the way Pro Tools and Nuendo exchange it. Plugins are listed as comments.
 - Items with take FX, pitch or playrate can be rendered first (your session stays as it is).
 - **Export DAWproject…** – Nuendo/Cubase 14+, Studio One, Bitwig, with folders, plugins and colors.

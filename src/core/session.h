@@ -106,6 +106,9 @@ struct Session {
   std::string tc(double seconds) const;
 };
 
+// Fill a Source's format fields from its WAV header (path set, file exists).
+void probeWav(Source &s);
+
 // Read a .rpp file. Throws std::runtime_error when the file can't be read.
 Session loadRpp(const std::string &path);
 // Same from the project text (as REAPER hands it out); `path` locates relative media.

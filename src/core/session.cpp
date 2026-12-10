@@ -622,6 +622,8 @@ Session loadRpp(const std::string &path) {
 }
 
 // ------------------------------------------------------------------ non-audio sorting
+void probeWav(Source &s) { readWav(s); }
+
 std::vector<int> Clip::chanmap() const {
   int n = (source && source->channels) ? source->channels : 1;
   int m = chanmode;
