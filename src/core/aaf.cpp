@@ -1130,11 +1130,12 @@ AafSummary writeAaf(const Session &sessionIn, const std::string &path, const Aaf
 
   // ---- unique track names ------------------------------------------------------------------
   // Pro Tools renames duplicates on import, Nuendo shows them twice: the second gets " (2)".
+  // The number is kept apart from the name, so that shortening a long name never cuts it off.
   std::map<std::string, int> seen;
-  std::vector<std::string> uname;
+  std::vector<std::string> dupTail;
   for (auto &t : s.tracks) {
     int k = ++seen[t.name];
-    uname.push_back(k == 1 ? t.name : t.name + " (" + std::to_string(k) + ")");
+    dupTail.push_back(k == 1 ? "" : " (" + std::to_string(k) + ")");
     if (k > 1) sum.renamed++;
   }
 
@@ -1203,11 +1204,12 @@ AafSummary writeAaf(const Session &sessionIn, const std::string &path, const Aaf
       int nch = 1;
       for (auto *c : clips) nch = std::max(nch, c->channels());
       for (int ch = 0; ch < nch; ch++) {
-        // the track name: "Name", "Name.L" / "Name.R", lanes "Name 2"; Pro Tools: 31 characters
+        // The track name: "Name", duplicates "Name (2)", lanes "Name 2", channels "Name.L" / "Name.R".
+        // For Pro Tools only the name itself is shortened to fit 31 characters; the number, lane
+        // and channel endings always stay whole, and umlauts are never cut in half.
         std::string suffix = nch == 1 ? "" : (nch == 2 ? (ch ? ".R" : ".L") : "." + std::to_string(ch + 1));
-        std::string base = li == 0 ? uname[ti] : uname[ti] + " " + std::to_string(li + 1);
-        if (opt.nameLimit && (int)(base.size() + suffix.size()) > opt.nameLimit)
-          base = base.substr(0, opt.nameLimit - suffix.size());
+        std::string tail = dupTail[ti] + (li == 0 ? "" : " " + std::to_string(li + 1)) + suffix;
+        std::string trackName = fitName(tr.name, tail, opt.nameLimit > 0 ? opt.nameLimit : 0);
 
         // The sequence: fillers, clips and transitions in order. `cur` is where the timeline
         // stands, `total` the sequence's length (a transition overlaps its neighbours, so it
@@ -1323,7 +1325,7 @@ AafSummary writeAaf(const Session &sessionIn, const std::string &path, const Aaf
           node = og;
         }
 
-        slot(comp, ++slotId, base + suffix, sr, node, phys++);
+        slot(comp, ++slotId, trackName, sr, node, phys++);
       }
     }
   }

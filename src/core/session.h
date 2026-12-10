@@ -122,4 +122,12 @@ std::vector<std::vector<const Clip *>> lanes(const Track &t, int sampleRate);
 // Returns the new text; `moved` gets "KIND count" pairs.
 std::string sortNonAudio(const std::string &rppText, std::vector<std::pair<std::string, int>> *moved);
 
+// The number of characters in a UTF-8 text (not bytes: "Ä" is one character, two bytes).
+size_t utf8Length(const std::string &text);
+
+// Fits a name into `limit` characters, the way Pro Tools needs its track names: `base` is shortened
+// so that base + tail fits, cut between characters (never inside an umlaut), without a trailing space.
+// `tail` (" (2)", " 2", ".L") is always kept whole. A limit of 0 means no limit.
+std::string fitName(const std::string &base, const std::string &tail, size_t limit);
+
 }  // namespace aafugo

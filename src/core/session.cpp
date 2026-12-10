@@ -297,6 +297,35 @@ std::string Session::tc(double seconds) const {
   return b;
 }
 
+// Counts the characters of a UTF-8 text: every byte that does not continue a character
+// (continuation bytes look like 10xxxxxx) starts a new one.
+size_t utf8Length(const std::string &text) {
+  size_t n = 0;
+  for (unsigned char c : text)
+    if ((c & 0xC0) != 0x80) n++;
+  return n;
+}
+
+// Shortens `base` so that base + tail has at most `limit` characters. The cut is made in front of
+// a character's first byte, so umlauts and other multi-byte characters stay whole, and spaces
+// left at the end of the cut name are removed ("Regen lange " + ".L" would read "lange .L").
+std::string fitName(const std::string &base, const std::string &tail, size_t limit) {
+  size_t room = utf8Length(tail) >= limit ? 0 : limit - utf8Length(tail);
+  if (limit == 0 || utf8Length(base) <= room) return base + tail;
+
+  // Walk to the first byte of character number `room`; everything before it is kept.
+  size_t chars = 0, cut = 0;
+  for (; cut < base.size(); cut++) {
+    if (((unsigned char)base[cut] & 0xC0) != 0x80) {
+      if (chars == room) break;
+      chars++;
+    }
+  }
+  std::string kept = base.substr(0, cut);
+  while (!kept.empty() && kept.back() == ' ') kept.pop_back();
+  return kept + tail;
+}
+
 // Splits a track's playing clips into lanes that one AAF/DAWproject sequence can hold:
 // overlapping clips that crossfade stay in the same lane, clips stacked on top of each other
 // go to the next lane, clips shorter than one sample are left out.
@@ -370,9 +399,9 @@ static void preflight(Session &s, size_t nameLimit = 31) {
     F.push_back({"warning", b, where(tiny) + " - stays home"});
   }
 
-  // Pro Tools cuts track names after 31 characters.
+  // Pro Tools cuts track names after 31 characters (characters, not bytes: an umlaut counts once).
   for (auto &t : s.tracks)
-    if (t.name.size() > nameLimit)
+    if (utf8Length(t.name) > nameLimit)
       F.push_back({"warning", "Track name too long", "\"" + t.name + "\" will be shortened"});
 
   // Overlapping items become crossfades in the AAF. AAF crossfades are always symmetric,
