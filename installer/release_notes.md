@@ -10,7 +10,7 @@
 
 AAFUGO hands a REAPER session to the mixer.
 
-**Beta 0.2.3** – new: a **stereo guide mix** on top of every AAF, rendered by REAPER exactly as long as the video (no video: the whole project), also saved as *<name>_Guide.wav*. The AAF opens in Pro Tools and Nuendo. Everything is in **Extensions › dmajorsound › AAFUGO** (shared with OLAAF):
+**Beta 0.2.4** – new: every export opens a small **export window** first: choose the **folder** and the **file name**, **embedded or linked audio** (linked: mono BWF files in *<name> Audio Files* next to the AAF), **copy the video** along, and the **guide mix** on or off. Your choices are remembered. The **stereo guide mix** now ends exactly with the video, to the sample (REAPER cut it to whole milliseconds before). Pro Tools track names keep umlauts and their .L/.R endings whole. The AAF opens in Pro Tools and Nuendo. Everything is in **Extensions › dmajorsound › AAFUGO** (shared with OLAAF):
 - **Export AAF for Pro Tools…** and **Export AAF for Nuendo / Cubase…** – audio embedded, fades and crossfades, clip gain, track volume and pan including automation, BWF timecode, the item channel modes (mono, left, right, reverse). Stereo goes out as mono pairs NAME.L / NAME.R, the way Pro Tools and Nuendo exchange it. Plugins are listed as comments.
 - Items with take FX, pitch or playrate can be rendered first (your session stays as it is).
 - **Export DAWproject…** – Nuendo/Cubase 14+, Studio One, Bitwig, with folders, plugins and colors.
@@ -18,7 +18,7 @@ AAFUGO hands a REAPER session to the mixer.
 - **Read manual** – opens the online manual.
 - **Updates:** when a new version is out, the AAFUGO menu shows it (with a dot) and downloads and opens the installer.
 
-Everything goes into the folder *AAFUGO export* next to your project. The boarding-pass dialog, the Verified stamp and the Flight Report follow in the next version.
+By default everything goes into the folder *AAFUGO export* next to your project. The boarding-pass dialog, the Verified stamp and the Flight Report follow in the next version.
 
 ### Download
 - **Mac** (Apple Silicon and Intel): `AAFUGO-VERSION-mac.dmg` below
