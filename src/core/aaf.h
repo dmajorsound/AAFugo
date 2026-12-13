@@ -1,6 +1,6 @@
 #pragma once
 // AAF export (Pro Tools, Nuendo/Cubase, Resolve). Port of the Python prototype's aaf_writer.py:
-// embedded PCM (mono per channel; stereo tracks as mono pairs NAME.L / NAME.R, as Nuendo writes
+// embedded or linked PCM (mono per channel; stereo tracks as mono pairs NAME.L / NAME.R, as Nuendo writes
 // them too), fades and crossfades as "Mono Audio Dissolve" transitions, clip gain, track level and
 // pan (constant or automated), the REAPER item channel modes, BWF timecode on a tape mob, plugin
 // lists as comments. The dictionary and object model come from a fixed template (aaf_template.inc).
@@ -17,6 +17,10 @@ struct AafOptions {
   bool gains = true;     // clip gain
   bool comments = true;  // plugin lists as AAF comments
   std::string tmpDir;    // where split channels are staged (default: next to the AAF)
+  // Linked media instead of embedded: every channel becomes a mono Broadcast WAV of its own in
+  // mediaDir, and the AAF only points at those files (small AAF, media travels in a folder).
+  bool linked = false;
+  std::string mediaDir;  // default: "<AAF name> Audio Files" next to the AAF
   // a stereo guide mix of the session, written as the top track (NAME.L / NAME.R)
   std::string guidePath;  // rendered WAV; empty = no guide
   double guidePos = 0;    // project time where it starts (the video's start)
@@ -30,6 +34,8 @@ struct AafSummary {
   int pans = 0, trackGains = 0, panAutomation = 0, volumeAutomation = 0, renamed = 0;
   bool guide = false;
   long long bytes = 0;
+  int mediaFiles = 0;    // linked media: WAV files written
+  std::string mediaDir;  // linked media: the folder they are in
 };
 
 AafSummary writeAaf(const Session &s, const std::string &path, const AafOptions &opt = AafOptions());

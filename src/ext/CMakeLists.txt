@@ -1,7 +1,12 @@
 # AAFUGO REAPER extension: reaper_aafugo.dll / .dylib / .so
 
-set(EXT_SRC main.cpp update.cpp)
+set(EXT_SRC main.cpp update.cpp export_dialog.cpp)
 set(SWELL ${PROJECT_SOURCE_DIR}/third_party/reaper-sdk/WDL/swell)
+# The export window: Windows compiles its layout from aafugo.rc; Mac and Linux include the same
+# layout as aafugo.rc_mac_dlg (made from aafugo.rc with WDL's swell_resgen.php).
+if(WIN32)
+  list(APPEND EXT_SRC aafugo.rc)
+endif()
 if(APPLE)
   list(APPEND EXT_SRC ${SWELL}/swell-modstub.mm)
   set_source_files_properties(${SWELL}/swell-modstub.mm PROPERTIES COMPILE_FLAGS "-x objective-c++")
@@ -12,6 +17,8 @@ add_library(reaper_aafugo MODULE ${EXT_SRC})
 target_link_libraries(reaper_aafugo PRIVATE aafugo_core)
 # reaper_plugin.h finds "../WDL/swell/swell.h" next to it on mac/linux
 target_include_directories(reaper_aafugo PRIVATE ${PROJECT_SOURCE_DIR}/third_party/reaper-sdk/sdk)
+# the export window includes swell.h and swell-dlggen.h directly
+target_include_directories(reaper_aafugo PRIVATE ${SWELL})
 set_target_properties(reaper_aafugo PROPERTIES PREFIX "" CXX_VISIBILITY_PRESET hidden)
 
 if(NOT WIN32)

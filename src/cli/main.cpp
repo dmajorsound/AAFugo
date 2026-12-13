@@ -2,14 +2,17 @@
 // Copyright (C) 2026 dmajorsound. Licensed under the GNU GPL v2 or later.
 //
 // aafugo-cli: the export without REAPER, for testing.
-//   aafugo-cli <session.rpp> <out dir> [dawproject|aaf|aaf-pt]
+//   aafugo-cli [--linked] <session.rpp> <out dir> [dawproject|aaf|aaf-pt] [guide.wav guide-position]
+// --linked writes the AAF's audio as WAV files into "<AAF name> Audio Files" instead of embedding it.
 // Prints the Pre-Flight list, writes <name>_sorted.rpp (non-audio sorted out) and the export.
 
 #include <cstdlib>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <vector>
 
 #include "../core/aaf.h"
 #include "../core/dawproject.h"
@@ -18,8 +21,19 @@
 // Reads the session, prints the Pre-Flight list, writes the sorted copy (non-audio on its own
 // tracks) and the requested export into <out dir>. Returns 0 on success, 1 on any error.
 int main(int argc, char **argv) {
+  // "--linked" may stand anywhere; it is taken out, so the other arguments keep their places.
+  bool linked = false;
+  std::vector<char *> args;
+  for (int i = 0; i < argc; i++) {
+    if (!std::strcmp(argv[i], "--linked"))
+      linked = true;
+    else
+      args.push_back(argv[i]);
+  }
+  argc = (int)args.size();
+  argv = args.data();
   if (argc < 3) {
-    std::fprintf(stderr, "usage: aafugo-cli <session.rpp> <out dir> [dawproject|aaf|aaf-pt]\n");
+    std::fprintf(stderr, "usage: aafugo-cli [--linked] <session.rpp> <out dir> [dawproject|aaf|aaf-pt]\n");
     return 2;
   }
   std::string rpp = argv[1], out = argv[2];
@@ -54,6 +68,7 @@ int main(int argc, char **argv) {
       std::string p = out + "/" + s.name + (pt ? "_ProTools.aaf" : "_Nuendo-Cubase.aaf");
       aafugo::AafOptions o;
       if (pt) o.nameLimit = 31;
+      o.linked = linked;
       if (argc > 4) o.guidePath = argv[4];  // test: a stereo WAV as the guide, at argv[5] seconds
       if (argc > 5) o.guidePos = std::atof(argv[5]);
       auto r = aafugo::writeAaf(s, p, o);
@@ -66,6 +81,7 @@ int main(int argc, char **argv) {
           "pan automation %d, volume automation %d, renamed %d\n",
           p.c_str(), r.bytes, r.tracks, r.clips, r.fades, r.crossfades, r.gains, r.pans, r.trackGains, r.panAutomation,
           r.volumeAutomation, r.renamed);
+      if (linked) std::printf("linked media: %d WAV files in %s\n", r.mediaFiles, r.mediaDir.c_str());
     } else {
       std::fprintf(stderr, "unknown target %s\n", target.c_str());
       return 2;
