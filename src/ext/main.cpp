@@ -10,11 +10,12 @@
 //   * Export AAF for Nuendo / Cubase...   the same AAF without the name limit
 //   * Export DAWproject...                DAWproject 1.0 (Nuendo/Cubase 14+, Studio One, Bitwig)
 //
-//     All three open the export window first (folder, file name, embedded or linked audio,
-//     video copy, guide mix; the last choices are remembered), then save the project, show the
-//     Pre-Flight list, offer to render items with take FX, pitch or playrate, and write the
-//     export. By default it goes into "<project folder>/AAFUGO export", as before. The AAF
-//     exports can also render a stereo guide mix over the length of the video and put it on top.
+//     All three save the project and open the export window (the target can still be changed
+//     there; tracks, embedded or linked audio, rendering of items with take FX, pitch or
+//     playrate, guide mix, video copy, folder and file name; the last choices are remembered),
+//     then show the Pre-Flight list and write the export. By default it goes into
+//     "<project folder>/AAFUGO export", as before. The AAF exports can also render a stereo
+//     guide mix over the length of the video and put it on top.
 //
 //   * Sort non-audio items...   moves MIDI, video, notes and other non-audio items onto their
 //                               own "NON-AUDIO - ..." tracks (one undo step)
@@ -33,6 +34,7 @@
 #include "../core/aaf.h"
 #include "../core/session.h"
 #include "export_dialog.h"
+#include "theme.h"
 #include "update.h"
 
 #ifdef _WIN32
@@ -87,6 +89,7 @@ extern char **environ;
 #define REAPERAPI_WANT_GetProjExtState
 #define REAPERAPI_WANT_SetProjExtState
 #define REAPERAPI_WANT_GetMediaSourceFileName
+#define REAPERAPI_WANT_GetThemeColor
 #include "../../third_party/reaper-sdk/sdk/reaper_plugin.h"
 #include "../../third_party/reaper-sdk/sdk/reaper_plugin_functions.h"
 
@@ -99,7 +102,7 @@ static int g_cmdUpd = 0, g_cmdUpdOnly = 0, g_cmdUpdInstall = 0, g_cmdUpdReveal =
            g_cmdUpdNews = 0;
 static const char *kTitle = "AAFUGO";
 static const char *kManualUrl = "https://dmajorsound.com/software/aafugo/manual.html";
-// The extension's own module: on Windows the export window's layout is stored in it.
+// The extension's own module (Windows needs it to create the export window).
 static HINSTANCE g_hInst = nullptr;
 
 // ---------------------------------------------------------------- manual
@@ -141,8 +144,6 @@ static std::string preflightText(const aafugo::Session &s) {
   }
   return t;
 }
-
-enum Target { NUENDO_AAF, PROTOOLS_AAF, DAWPROJECT };
 
 // items REAPER has to render before they travel: take FX, playrate, pitch, stretch markers
 static bool needsRender(MediaItem *it) {
@@ -309,10 +310,10 @@ static std::string sizeText(unsigned long long bytes) {
   return b;
 }
 
-// The remembered choices. Embedded/linked, the video copy and the guide mix are remembered for
-// every project (REAPER's extension settings). The folder and the file name belong to one
-// project, so they are stored in the project itself, and only when they differ from the
-// defaults: a project that is renamed or moved then still gets fresh defaults.
+// The remembered choices. Embedded/linked, rendering, the video copy, the guide mix and the look
+// are remembered for every project (REAPER's extension settings). The folder and the file names
+// belong to one project, so they are stored in the project itself, and only when they differ
+// from the defaults: a project that is renamed or moved then still gets fresh defaults.
 static std::string projState(const char *key) {
   std::vector<char> b(4096, 0);
   GetProjExtState(nullptr, "AAFUGO", key, b.data(), (int)b.size());
@@ -324,30 +325,88 @@ static bool globalFlag(const char *key, bool dflt) {
   return (v && *v) ? v[0] == '1' : dflt;
 }
 
-// Asks for the export choices in the export window, starting from the remembered ones.
-// Returns false when the user cancels. `projFile` is the saved project's file.
-static bool askChoices(Target target, const std::string &projFile, aafugo::ExportChoice *c) {
+// The project keys of the file names, one per target (Pro Tools, Nuendo / Cubase, DAWproject).
+static const char *const kNameKeys[3] = {"name_protools", "name_nuendo", "name_dawproject"};
+
+// The default file name for a target: "<project>_ProTools", or "<project>_Nuendo-Cubase" for
+// the Nuendo / Cubase AAF and the DAWproject.
+static std::string defaultName(const std::string &projName, int target) {
+  return projName + (target == aafugo::kTargetProTools ? "_ProTools" : "_Nuendo-Cubase");
+}
+
+// Picks the look of the AAFUGO windows: System (REAPER's theme colors), Dark or Light, as chosen
+// last time with a click on the AAFUGO mark.
+static void applyLook() {
+  const char *v = GetExtState("AAFUGO", "look");
+  std::string look = v ? v : "";
+  aafugo::setThemeFromReaper([](const char *key) { return GetThemeColor(key, 0); });
+  aafugo::setThemeMode(look == "dark" ? 1 : look == "light" ? 2 : 0);
+}
+
+// A short line about the non-audio items, which stay in REAPER: "1 video item and 2 empty items
+// stay in REAPER." Empty when there are none.
+static std::string nonAudioLine(const aafugo::Session &s) {
+  std::map<std::string, int> kinds;
+  for (auto &n : s.nonaudio) kinds[n.kind]++;
+  std::vector<std::string> parts;
+  for (auto &k : kinds) {
+    std::string what = k.first == "MIDI"         ? "MIDI item"
+                       : k.first == "VIDEO"      ? "video item"
+                       : k.first == "NOTES"      ? "empty item"
+                       : k.first == "SUBPROJECT" ? "subproject"
+                       : k.first == "GENERATOR"  ? "generator item"
+                                                 : "other item";
+    parts.push_back(std::to_string(k.second) + " " + what + (k.second == 1 ? "" : "s"));
+  }
+  if (parts.empty()) return "";
+  std::string t;
+  for (size_t i = 0; i < parts.size(); i++) t += (i == 0 ? "" : i + 1 == parts.size() ? " and " : ", ") + parts[i];
+  return t + (s.nonaudio.size() == 1 ? " stays" : " stay") + " in REAPER, not exported.";
+}
+
+// Asks for the export choices in the export window, starting from the remembered ones and the
+// session just read. Returns false when the user cancels. `projFile` is the saved project's file.
+static bool askChoices(aafugo::ExportTarget target, const std::string &projFile, const aafugo::Session &s,
+                       aafugo::ExportChoice *c) {
   fs::path proj = fs::u8path(projFile);
   std::string projName = proj.stem().u8string();
-  const char *nameKey = target == PROTOOLS_AAF ? "name_protools"
-                        : target == NUENDO_AAF ? "name_nuendo"
-                                               : "name_dawproject";
 
   // The defaults are what AAFUGO 0.2 did without asking: "<project folder>/AAFUGO export",
-  // "<project>_ProTools" (or _Nuendo-Cubase), audio embedded, no video copy, guide mix on.
+  // "<project>_ProTools" (or _Nuendo-Cubase), audio embedded, no video copy, guide mix on, and
+  // the items with take FX, pitch or playrate rendered.
   std::string defFolder = (proj.parent_path() / "AAFUGO export").u8string();
-  std::string defName = projName + (target == PROTOOLS_AAF ? "_ProTools" : "_Nuendo-Cubase");
-  c->isAaf = target != DAWPROJECT;
-  c->extension = c->isAaf ? ".aaf" : ".dawproject";
-  c->formatLabel = target == PROTOOLS_AAF ? "AAF for Pro Tools"
-                   : target == NUENDO_AAF ? "AAF for Nuendo / Cubase"
-                                          : "DAWproject (Nuendo / Cubase 14+, Studio One, Bitwig)";
-  std::string f = projState("folder"), n = projState(nameKey);
+  std::string f = projState("folder");
   c->folder = f.empty() ? defFolder : f;
-  c->name = n.empty() ? defName : n;
+  for (int t = 0; t < 3; t++) {
+    std::string n = projState(kNameKeys[t]);
+    c->names[t] = n.empty() ? defaultName(projName, t) : n;
+  }
+  c->target = target;
   c->linked = globalFlag("linked", false);
+  c->render = globalFlag("render", true);
   c->copyVideo = globalFlag("copyVideo", false);
   c->guide = globalFlag("guide", true);
+  c->saveLook = [](const char *look) { SetExtState("AAFUGO", "look", look, true); };
+
+  // The session's facts: its file, sample rate, frame rate and start, and its tracks.
+  char line[600];
+  snprintf(line, sizeof line, "%s \xc2\xb7 %g kHz \xc2\xb7 %g fps \xc2\xb7 %s", proj.filename().u8string().c_str(),
+           s.sampleRate / 1000.0, std::round(s.fps * 1000) / 1000, s.tc(0).c_str());
+  c->sessionLine = line;
+  c->nonAudioLine = nonAudioLine(s);
+  c->renderItems = 0;
+  c->tracks.clear();
+  for (auto &t : s.tracks) {
+    aafugo::ExportTrack et;
+    et.name = t.name.empty() ? "Track " + std::to_string(t.index + 1) : t.name;
+    if (t.color.size() == 7 && t.color[0] == '#') et.color = (uint32_t)std::stoul(t.color.substr(1), nullptr, 16);
+    et.items = (int)t.clips.size();
+    et.depth = t.depth;
+    et.isFolder = t.isFolder;
+    c->tracks.push_back(et);
+    for (auto &cl : t.clips)
+      if (!cl.needsRender.empty() && !cl.muted) c->renderItems++;
+  }
 
   // The video line: the file's name and size, or how many files there are.
   std::vector<std::string> videos = videoFiles(nullptr);
@@ -361,18 +420,31 @@ static bool askChoices(Target target, const std::string &projFile, aafugo::Expor
     }
     c->videoInfo = videos.size() == 1 ? fs::u8path(videos[0]).filename().u8string()
                                       : std::to_string(videos.size()) + " video files";
-    c->videoInfo += " (" + sizeText(total) + ")";
+    c->videoInfo += " \xc2\xb7 " + sizeText(total);
   }
 
-  if (!aafugo::runExportDialog(g_hInst, GetMainHwnd(), *c)) return false;
+  applyLook();
+  if (!aafugo::runExportDialog(GetMainHwnd(), *c)) return false;
 
   // Remember the choices for next time.
   SetExtState("AAFUGO", "linked", c->linked ? "1" : "0", true);
+  if (c->renderItems) SetExtState("AAFUGO", "render", c->render ? "1" : "0", true);
   if (c->hasVideo) SetExtState("AAFUGO", "copyVideo", c->copyVideo ? "1" : "0", true);
-  if (c->isAaf) SetExtState("AAFUGO", "guide", c->guide ? "1" : "0", true);
+  if (c->isAaf()) SetExtState("AAFUGO", "guide", c->guide ? "1" : "0", true);
   SetProjExtState(nullptr, "AAFUGO", "folder", c->folder == defFolder ? "" : c->folder.c_str());
-  SetProjExtState(nullptr, "AAFUGO", nameKey, c->name == defName ? "" : c->name.c_str());
+  for (int t = 0; t < 3; t++)
+    SetProjExtState(nullptr, "AAFUGO", kNameKeys[t],
+                    c->names[t] == defaultName(projName, t) ? "" : c->names[t].c_str());
   return true;
+}
+
+// Takes the tracks the user switched off out of the session, by their place in the list (the
+// window lists the session's tracks in the same order).
+static void keepChosenTracks(aafugo::Session &s, const aafugo::ExportChoice &c) {
+  std::vector<aafugo::Track> kept;
+  for (size_t i = 0; i < s.tracks.size(); i++)
+    if (i >= c.tracks.size() || c.tracks[i].include) kept.push_back(s.tracks[i]);
+  s.tracks.swap(kept);
 }
 
 // Copies the session's video files into the export folder. Returns one line for the final
@@ -404,23 +476,22 @@ static std::string copyVideos(const fs::path &dir, const aafugo::Session &s) {
 }
 
 // The export, from the menu:
-//   1. ask where the export goes and how (the export window), then save the project and read it
-//   2. show the Pre-Flight list (and ask about rendering when items need it)
-//   3. render those items into a copy of the project (the session itself stays as it was)
+//   1. save the project and read it, then ask where the export goes and how (the export window)
+//   2. show the Pre-Flight list
+//   3. render the items with take FX, pitch or playrate into a copy of the project (when chosen;
+//      the session itself stays as it was)
 //   4. for AAF: render the stereo guide mix over the video's range (when chosen)
 //   5. copy the video along (when chosen), write the file and show what went out
-static void exportSession(Target target) {
-  // Step 1: the project must have a file. The export window comes first; then we save the
-  // project (the remembered choices are saved with it), so the .rpp on disk matches what the
-  // user sees, and read it with the core parser.
+static void exportSession(aafugo::ExportTarget target) {
+  // Step 1: the project must have a file. We save it, so the .rpp on disk matches what the user
+  // sees, and read it with the core parser. The export window shows what was read. The project
+  // is saved again afterwards, so the remembered folder and names are kept in it.
   char fn[4096] = "";
   EnumProjects(-1, fn, sizeof fn);
   if (!fn[0]) {
     ShowMessageBox("Save the project first. AAFUGO exports a saved REAPER project.", kTitle, 0);
     return;
   }
-  aafugo::ExportChoice choice;
-  if (!askChoices(target, fn, &choice)) return;
   Main_OnCommand(40026, 0);  // File: Save project
   aafugo::Session s;
   try {
@@ -429,49 +500,46 @@ static void exportSession(Target target) {
     ShowMessageBox(e.what(), kTitle, 0);
     return;
   }
+  aafugo::ExportChoice choice;
+  if (!askChoices(target, fn, s, &choice)) return;
+  Main_OnCommand(40026, 0);  // File: Save project (with the remembered choices)
+  target = (aafugo::ExportTarget)choice.target;
+  keepChosenTracks(s, choice);
+  const char *formatLabel = target == aafugo::kTargetProTools ? "AAF for Pro Tools"
+                            : target == aafugo::kTargetNuendo ? "AAF for Nuendo / Cubase"
+                                                              : "DAWproject";
 
   // The export's folder and file. An existing file is only replaced when the user says so.
   fs::path dir = fs::u8path(choice.folder);
-  fs::path out = dir / fs::u8path(choice.name + choice.extension);
+  fs::path out = dir / fs::u8path(choice.name + choice.extension());
   std::error_code ec;
   if (fs::exists(out, ec)) {
     std::string q = out.filename().u8string() + " is already in that folder.\nReplace it?";
     if (ShowMessageBox(q.c_str(), kTitle, 4) != 6) return;  // 4: Yes / No, 6: Yes
   }
 
-  // Step 2: the Pre-Flight list. If items need rendering, the question becomes
-  // Yes (render first) / No (export unrendered) / Cancel.
-  int render = 0;
-  for (auto &t : s.tracks)
-    for (auto &c : t.clips)
-      if (!c.needsRender.empty() && !c.muted) render++;
-  std::string msg = preflightText(s) + "\nExport " + choice.formatLabel + "?";
-  if (render) {
-    msg += "\n\n" + std::to_string(render) + " item" + (render == 1 ? " has" : "s have") +
-           " take FX, pitch or playrate.\nYes: render them first (your session stays as it is).\nNo: export them "
-           "unrendered.";
-    int r = ShowMessageBox(msg.c_str(), kTitle, 3);  // 6 yes, 7 no, 2 cancel
-    if (r != 6 && r != 7) return;
-    if (r == 6) {
-      // Step 3: render into a project copy, read the copy instead of the session,
-      // and delete the copy again. The session itself is never changed.
-      std::string copy;
-      int n = 0;
-      if (renderedCopy(fn, &copy, &n)) {
-        try {
-          aafugo::Session r2 = aafugo::loadRpp(copy);
-          r2.name = s.name;
-          s = r2;
-        } catch (std::exception &e) {
-          ShowMessageBox((std::string("Rendering failed, nothing exported: ") + e.what()).c_str(), kTitle, 0);
-          std::remove(copy.c_str());
-          return;
-        }
+  // Step 2: the Pre-Flight list.
+  std::string msg = preflightText(s) + "\nExport " + formatLabel + "?";
+  if (ShowMessageBox(msg.c_str(), kTitle, 1) != 1) return;
+
+  // Step 3: render into a project copy, read the copy instead of the session, and delete the
+  // copy again. The session itself is never changed.
+  if (choice.render && choice.renderItems) {
+    std::string copy;
+    int n = 0;
+    if (renderedCopy(fn, &copy, &n)) {
+      try {
+        aafugo::Session r2 = aafugo::loadRpp(copy);
+        r2.name = s.name;
+        keepChosenTracks(r2, choice);
+        s = r2;
+      } catch (std::exception &e) {
+        ShowMessageBox((std::string("Rendering failed, nothing exported: ") + e.what()).c_str(), kTitle, 0);
         std::remove(copy.c_str());
+        return;
       }
+      std::remove(copy.c_str());
     }
-  } else if (ShowMessageBox(msg.c_str(), kTitle, 1) != 1) {
-    return;
   }
 
   // Step 4: the export folder, then the video copy (when chosen).
@@ -484,7 +552,7 @@ static void exportSession(Target target) {
 
   // Step 5: write the file.
   char b[600];
-  if (target == DAWPROJECT) {
+  if (target == aafugo::kTargetDawProject) {
     aafugo::ExportSummary r = aafugo::writeDawProject(s, out.u8string());
     if (!r.error.empty()) {
       ShowMessageBox(("Export failed: " + r.error).c_str(), kTitle, 0);
@@ -494,7 +562,7 @@ static void exportSession(Target target) {
              r.clips, r.fades, r.gains, r.tracks, r.folders, r.plugins, r.pluginsSkipped);
   } else {
     aafugo::AafOptions o;
-    if (target == PROTOOLS_AAF) o.nameLimit = 31;
+    if (target == aafugo::kTargetProTools) o.nameLimit = 31;
     o.tmpDir = dir.u8string();
     o.linked = choice.linked;
     if (choice.linked) o.mediaDir = (dir / fs::u8path(choice.name + " Audio Files")).u8string();
@@ -679,15 +747,15 @@ static void updateChooseFolder() {
 // passes those on. An id of 0 means the action could not be registered.
 static bool onAction(KbdSectionInfo *, int command, int, int, int, HWND) {
   if (command && command == g_cmdExportPT) {
-    exportSession(PROTOOLS_AAF);
+    exportSession(aafugo::kTargetProTools);
     return true;
   }
   if (command && command == g_cmdExportDP) {
-    exportSession(DAWPROJECT);
+    exportSession(aafugo::kTargetDawProject);
     return true;
   }
   if (command == g_cmdExport && g_cmdExport) {
-    exportSession(NUENDO_AAF);
+    exportSession(aafugo::kTargetNuendo);
     return true;
   }
   if (command == g_cmdSort && g_cmdSort) {
@@ -931,6 +999,7 @@ static void menuHook(const char *menuId, void *menu, int flag) {
 extern "C" REAPER_PLUGIN_DLL_EXPORT int REAPER_PLUGIN_ENTRYPOINT(REAPER_PLUGIN_HINSTANCE hInstance,
                                                                  reaper_plugin_info_t *rec) {
   g_hInst = hInstance;
+  aafugo::exportDialogSetInstance(hInstance);
   // Unload: take our hooks out again.
   if (!rec) {
     plugin_register("-hookcommand2", (void *)onAction);
