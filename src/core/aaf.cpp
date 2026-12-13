@@ -1339,32 +1339,30 @@ AafSummary writeAaf(const Session &sessionIn, const std::string &path, const Aaf
         Obj *seq = pool.make("0f00");
         seq->set(0x201, weak(TAG_DATADEF, DD_SOUND()), 0x02);
         Prop *comps = &seq->vec(0x1001, "Components");
-        long long cur = 0, prevLen = 0, total = 0;
-        const Clip *prev = nullptr;
+        long long cur = 0, total = 0;
+        const LaneEdit *prev = nullptr;
         auto push = [&](Obj *o, long long len, bool isTransition) {
           comps = &seq->vec(0x1001, "Components");
           comps->objs.push_back(o);
           total += isTransition ? -len : len;
         };
 
-        for (auto *c : clips) {
-          // position and length in samples; `ov` > 0 when the clip overlaps the one before
-          long long p = std::llround(c->position * sr), L = std::llround(c->length * sr);
-          long long ov = prev ? cur - p : 0;
-          if (ov > 0 && !opt.fades) {
-            p = cur;
-            ov = 0;
-          }
-          if (ov > 0) {
+        // Positions, crossfades and fades in samples, already fitted so that no two
+        // transitions lie over each other (Pro Tools turns those into hard cuts).
+        auto plan = planLane(clips, sr, opt.fades);
+        for (size_t k = 0; k < clips.size(); k++) {
+          const Clip *c = clips[k];
+          const LaneEdit &e = plan[k];
+          long long p = e.pos, L = e.len;
+          if (e.xfadeIn > 0) {
             // a crossfade: the overlap becomes a centered transition between the two clips
-            ov = std::min(std::min(ov, L), prevLen);
-            push(transition(ov, ov / 2), ov, true);
+            push(transition(e.xfadeIn, e.xfadeIn / 2), e.xfadeIn, true);
             sum.crossfades++;
           } else {
             // a gap: the previous clip's fade-out, silence, this clip's fade-in. The filler is
             // as long as the gap plus both fades, because the fade transitions overlap it.
-            long long fo = (prev && opt.fades) ? std::min(std::llround(prev->fadeOut * sr), prevLen) : 0;
-            long long fi = opt.fades ? std::min(std::llround(c->fadeIn * sr), L) : 0;
+            long long fo = prev ? prev->fadeOut : 0;
+            long long fi = e.fadeIn;
             long long gap = p - cur;
             if (fo > 0) {
               push(transition(fo, fo), fo, true);
@@ -1382,7 +1380,7 @@ AafSummary writeAaf(const Session &sessionIn, const std::string &path, const Aaf
           auto cmap = c->chanmap();
           int srcch = cmap[std::min<size_t>(ch, cmap.size() - 1)];
           Bytes mm = masterFor(*c->source, srcch);
-          long long start = std::llround(c->offset * sr);
+          long long start = std::llround(c->offset * sr) + e.head;
           Obj *seg;
           if (mm.empty()) {
             seg = filler(L);  // unreadable media: keep the timing
@@ -1398,18 +1396,15 @@ AafSummary writeAaf(const Session &sessionIn, const std::string &path, const Aaf
           }
           push(seg, L, false);
           cur = p + L;
-          prev = c;
-          prevLen = L;
+          prev = &e;
         }
 
         // the last clip's fade-out needs a filler to fade into
-        if (opt.fades && prev && prev->fadeOut > 0) {
-          long long fo = std::min(std::llround(prev->fadeOut * sr), prevLen);
-          if (fo > 0) {
-            push(transition(fo, fo), fo, true);
-            push(filler(fo), fo, false);
-            sum.fades++;
-          }
+        if (prev && prev->fadeOut > 0) {
+          long long fo = prev->fadeOut;
+          push(transition(fo, fo), fo, true);
+          push(filler(fo), fo, false);
+          sum.fades++;
         }
         seq->set(0x202, i64(total));
 

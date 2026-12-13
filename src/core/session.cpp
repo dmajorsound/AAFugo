@@ -355,6 +355,72 @@ std::vector<std::vector<const Clip *>> lanes(const Track &t, int sr) {
   return out;
 }
 
+// Plans one lane for an AAF sequence (see LaneEdit in session.h). Three steps: place the clips
+// and find the crossfades, make sure two crossfades never cover more than their clip, then fit
+// the fades into what is left of each clip.
+std::vector<LaneEdit> planLane(const std::vector<const Clip *> &clips, int sr, bool fades) {
+  std::vector<LaneEdit> e(clips.size());
+
+  // Step 1: positions and lengths in samples. A clip that starts before the previous one ends
+  // crossfades with it over the overlap (or, without fades, is moved behind it).
+  long long cur = 0;
+  for (size_t k = 0; k < clips.size(); k++) {
+    e[k].pos = std::llround(clips[k]->position * sr);
+    e[k].len = std::llround(clips[k]->length * sr);
+    long long ov = k ? cur - e[k].pos : 0;
+    if (ov > 0 && !fades) {
+      e[k].pos = cur;
+      ov = 0;
+    }
+    if (ov > 0) e[k].xfadeIn = std::min(std::min(ov, e[k].len), e[k - 1].len);
+    cur = e[k].pos + e[k].len;
+  }
+
+  // Step 2: the crossfades at both ends of a clip must fit into it. lanes() already makes sure
+  // of that in seconds; rounding to samples can still add one sample. Then the later crossfade
+  // is made shorter, and the next clip starts that much later inside its file, so that its sound
+  // stays exactly where it was.
+  for (size_t k = 0; k + 1 < clips.size(); k++) {
+    long long over = e[k].xfadeIn + e[k + 1].xfadeIn - e[k].len;
+    if (over > 0 && e[k + 1].xfadeIn > 0) {
+      long long d = std::min(over, e[k + 1].xfadeIn);
+      e[k + 1].xfadeIn -= d;
+      e[k + 1].pos += d;
+      e[k + 1].len -= d;
+      e[k + 1].head += d;
+    }
+  }
+
+  // Step 3: the fades. A clip has a fade-in only where it does not crossfade at its start, and
+  // a fade-out only where it does not crossfade at its end. If they do not fit next to the
+  // crossfade, or next to each other, they are made shorter: next to a crossfade the fade gets
+  // the rest of the clip, two fades share the clip in the ratio of their lengths.
+  if (!fades) return e;
+  for (size_t k = 0; k < clips.size(); k++) {
+    long long len = e[k].len;
+    long long xOut = k + 1 < clips.size() ? e[k + 1].xfadeIn : 0;
+    long long fi = e[k].xfadeIn ? 0 : std::min(std::llround(clips[k]->fadeIn * sr), len);
+    long long fo = xOut ? 0 : std::min(std::llround(clips[k]->fadeOut * sr), len);
+    fi = std::max(0LL, fi);
+    fo = std::max(0LL, fo);
+    long long room = std::max(0LL, len - e[k].xfadeIn - xOut);
+    if (fi + fo > room) {
+      if (fi > 0 && fo > 0) {
+        long long nfi = std::llround(double(fi) * double(room) / double(fi + fo));
+        fo = room - nfi;
+        fi = nfi;
+      } else {
+        fi = std::min(fi, room);
+        fo = std::min(fo, room);
+      }
+      e[k].fadeShortened = true;
+    }
+    e[k].fadeIn = fi;
+    e[k].fadeOut = fo;
+  }
+  return e;
+}
+
 // The Pre-Flight list: everything the mixer should know before the session leaves REAPER
 // (offline media, muted items, takes, items to render, names, sample rates ...).
 // Each finding has a level (problem, warning, note, ok), a title and a detail line.
@@ -419,6 +485,22 @@ static void preflight(Session &s, size_t nameLimit = 31) {
         }
       }
       prev = &c;
+    }
+  }
+
+  // Fades that would lie over a crossfade or over each other are shortened (see planLane):
+  // AAF does not allow it, and Pro Tools would turn such a fade into a hard cut.
+  {
+    std::vector<std::pair<const Track *, const Clip *>> shortened;
+    for (auto &t : s.tracks)
+      for (auto &lane : lanes(t, s.sampleRate)) {
+        auto plan = planLane(lane, s.sampleRate, true);
+        for (size_t k = 0; k < plan.size(); k++)
+          if (plan[k].fadeShortened) shortened.push_back({&t, lane[k]});
+      }
+    if (!shortened.empty()) {
+      std::snprintf(b, sizeof b, "%zu fade%s shortened to fit", shortened.size(), plural(shortened.size()));
+      F.push_back({"note", b, where(shortened) + " - a fade can't overlap a crossfade in an AAF"});
     }
   }
 
