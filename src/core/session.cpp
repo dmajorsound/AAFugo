@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <set>
 #include <sstream>
@@ -735,6 +736,61 @@ Session loadRpp(const std::string &path) {
 // ------------------------------------------------------------------ non-audio sorting
 void probeWav(Source &s) {
   readWav(s);
+}
+
+// See session.h. The file is read whole, its data chunk resized, and written back. A guide mix
+// is a few hundred megabytes at most, so this is quick enough and keeps the code simple.
+long long fitWavLength(const std::string &path, long long skip, long long frames) {
+  // Step 1: read the whole file; only plain RIFF WAV files (not RF64) are handled.
+  std::ifstream in(path, std::ios::binary);
+  if (!in) return -1;
+  std::vector<unsigned char> b((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  in.close();
+  if (b.size() < 12 || std::memcmp(b.data(), "RIFF", 4) || std::memcmp(b.data() + 8, "WAVE", 4)) return -1;
+
+  // Step 2: find the fmt chunk (for the frame size) and the data chunk.
+  size_t pos = 12, dataPos = 0, dataSize = 0;
+  unsigned frameBytes = 0;
+  while (pos + 8 <= b.size()) {
+    size_t size = rd32(&b[pos + 4]);
+    if (!std::memcmp(&b[pos], "fmt ", 4) && size >= 16 && pos + 8 + 16 <= b.size())
+      frameBytes = rd16(&b[pos + 8 + 12]);  // block align = channels * bytes per sample
+    if (!std::memcmp(&b[pos], "data", 4)) {
+      dataPos = pos;
+      dataSize = std::min(size, b.size() - pos - 8);
+      break;
+    }
+    pos += 8 + size + (size & 1);
+  }
+  if (!dataPos || !frameBytes) return -1;
+  long long had = (long long)(dataSize / frameBytes);
+  if (skip < 0) skip = 0;
+  if (skip == 0 && had == frames) return had;
+
+  // Step 3: build the new file: everything before the data, the data from `skip` on, cut or
+  // padded with zeros (silence for PCM and for float), then every chunk that came after it.
+  size_t oldEnd = dataPos + 8 + dataSize + (dataSize & 1);
+  size_t newSize = (size_t)frames * frameBytes;
+  std::vector<unsigned char> o(b.begin(), b.begin() + dataPos + 8);
+  size_t from = std::min((size_t)skip * frameBytes, dataSize);
+  size_t keep = std::min(dataSize - from, newSize);
+  o.insert(o.end(), b.begin() + dataPos + 8 + from, b.begin() + dataPos + 8 + from + keep);
+  o.resize(o.size() + (newSize - keep), 0);
+  if (newSize & 1) o.push_back(0);
+  if (oldEnd < b.size()) o.insert(o.end(), b.begin() + oldEnd, b.end());
+
+  // Step 4: write the new data size and the new RIFF size into the headers.
+  auto wr32 = [&](size_t at, unsigned long long v) {
+    for (int i = 0; i < 4; i++) o[at + i] = (unsigned char)(v >> (8 * i));
+  };
+  if (newSize > 0xFFFFFFFFull || o.size() - 8 > 0xFFFFFFFFull) return -1;
+  wr32(dataPos + 4, newSize);
+  wr32(4, o.size() - 8);
+
+  // Step 5: write it back over the old file.
+  std::ofstream out(path, std::ios::binary | std::ios::trunc);
+  if (!out.write((const char *)o.data(), (std::streamsize)o.size())) return -1;
+  return had;
 }
 
 // See session.h: which source channels the take plays, after REAPER's channel mode.

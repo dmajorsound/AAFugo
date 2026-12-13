@@ -6,6 +6,7 @@
 // --linked writes the AAF's audio as WAV files into "<AAF name> Audio Files" instead of embedding it.
 // Prints the Pre-Flight list, writes <name>_sorted.rpp (non-audio sorted out) and the export.
 
+#include <cmath>
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
@@ -33,7 +34,9 @@ int main(int argc, char **argv) {
   argc = (int)args.size();
   argv = args.data();
   if (argc < 3) {
-    std::fprintf(stderr, "usage: aafugo-cli [--linked] <session.rpp> <out dir> [dawproject|aaf|aaf-pt]\n");
+    std::fprintf(
+        stderr,
+        "usage: aafugo-cli [--linked] <session.rpp> <out dir> [dawproject|aaf|aaf-pt] [guide.wav pos [length]]\n");
     return 2;
   }
   std::string rpp = argv[1], out = argv[2];
@@ -71,6 +74,12 @@ int main(int argc, char **argv) {
       o.linked = linked;
       if (argc > 4) o.guidePath = argv[4];  // test: a stereo WAV as the guide, at argv[5] seconds
       if (argc > 5) o.guidePos = std::atof(argv[5]);
+      if (argc > 6) {
+        // test: make the guide exactly argv[6] seconds long, as the extension does after rendering
+        long long want = std::llround(std::atof(argv[6]) * s.sampleRate);
+        long long had = aafugo::fitWavLength(o.guidePath, 0, want);
+        std::printf("guide: %lld -> %lld samples\n", had, want);
+      }
       auto r = aafugo::writeAaf(s, p, o);
       if (!r.ok) {
         std::fprintf(stderr, "error: %s\n", r.error.c_str());

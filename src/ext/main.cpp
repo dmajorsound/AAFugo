@@ -225,12 +225,20 @@ static bool renderGuide(const fs::path &dir, const std::string &name, double sta
     savedS[i] = b.data();
   }
 
-  // Our settings: master mix, stereo, project sample rate, exactly start..end, no tail,
+  // REAPER cuts the render range down to whole milliseconds: Bernd's guide for the 5.066667 s
+  // video came out 5.066 s long, 32 samples short. So the range is widened here, the start down
+  // to the millisecond before it and the end by a few frames, and the file is cut to the exact
+  // video length below. The tiny extra amounts keep a whole millisecond from turning into the
+  // one before through rounding.
+  double renderStart = std::max(0.0, std::floor(start * 1000.0 + 1e-6) / 1000.0);
+  double renderEnd = end + 0.1;
+
+  // Our settings: master mix, stereo, project sample rate, the widened range, no tail,
   // not added back to the project.
   GetSetProjectInfo(nullptr, "RENDER_SETTINGS", 0, true);    // master mix
   GetSetProjectInfo(nullptr, "RENDER_BOUNDSFLAG", 0, true);  // custom time range
-  GetSetProjectInfo(nullptr, "RENDER_STARTPOS", start, true);
-  GetSetProjectInfo(nullptr, "RENDER_ENDPOS", end, true);
+  GetSetProjectInfo(nullptr, "RENDER_STARTPOS", renderStart + 1e-7, true);
+  GetSetProjectInfo(nullptr, "RENDER_ENDPOS", renderEnd, true);
   GetSetProjectInfo(nullptr, "RENDER_CHANNELS", 2, true);
   GetSetProjectInfo(nullptr, "RENDER_SRATE", sr, true);
   GetSetProjectInfo(nullptr, "RENDER_TAILFLAG", 0, true);
@@ -249,6 +257,11 @@ static bool renderGuide(const fs::path &dir, const std::string &name, double sta
   for (int i = 0; i < 9; i++) GetSetProjectInfo(nullptr, nums[i], saved[i], true);
   for (int i = 0; i < 3; i++) GetSetProjectInfo_String(nullptr, strs[i], (char *)savedS[i].c_str(), true);
   if (!fs::exists(target, ec)) return false;
+
+  // Cut the widened render to the video: drop the samples before the video's start and keep
+  // exactly the video's length, rounded to whole samples.
+  long long skip = std::llround((start - renderStart) * sr);
+  aafugo::fitWavLength(target.u8string(), skip, std::llround((end - start) * sr));
   *out = target.u8string();
   return true;
 }

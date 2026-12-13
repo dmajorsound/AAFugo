@@ -109,6 +109,13 @@ struct Session {
 // Fill a Source's format fields from its WAV header (path set, file exists).
 void probeWav(Source &s);
 
+// Cuts the WAV file at `path` to exactly `frames` sample frames, starting `skip` frames into its
+// audio: the first `skip` frames are dropped, and frames missing at the end are filled with
+// silence. Every other chunk stays as it was. Used for the guide mix, which REAPER renders a
+// little wider than the video so it can be cut here to the exact sample.
+// Returns the number of frames the file had before, or -1 if it could not be read or written.
+long long fitWavLength(const std::string &path, long long skip, long long frames);
+
 // Read a .rpp file. Throws std::runtime_error when the file can't be read.
 Session loadRpp(const std::string &path);
 // Same from the project text (as REAPER hands it out); `path` locates relative media.
