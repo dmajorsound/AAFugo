@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <filesystem>
 #include <fstream>
 #include <map>
 #include <memory>
@@ -26,6 +27,19 @@ namespace {
 typedef std::string Bytes;
 
 // ------------------------------------------------------------------ little helpers
+
+// Opens a file by its UTF-8 path. On Windows, fopen would read the path in the old ANSI code
+// page, so folder or file names with umlauts would not be found; the wide-character version
+// takes the path as it is. Mac and Linux take UTF-8 paths directly.
+FILE *openFile(const std::string &path, const char *mode) {
+#ifdef _WIN32
+  std::wstring w = std::filesystem::u8path(path).wstring();
+  std::wstring m(mode, mode + strlen(mode));
+  return _wfopen(w.c_str(), m.c_str());
+#else
+  return fopen(path.c_str(), mode);
+#endif
+}
 
 void put8(Bytes &b, unsigned v) {
   b.push_back((char)(v & 255));
@@ -224,6 +238,13 @@ const Bytes &INTERP_LINEAR() {
 
 const Bytes &CONTAINER_AAF() {
   static Bytes b = hex("71b51343bad8d211809b006008143e6f");
+  return b;
+}
+
+// The container for audio that lives in a file of its own next to the AAF (linked media).
+// The AAF SDK's own linked-WAV example names this container for external files.
+const Bytes &CONTAINER_EXTERNAL() {
+  static Bytes b = hex("72b51343bad8d211809b006008143e6f");
   return b;
 }
 
@@ -442,7 +463,7 @@ bool Cfb::write(const std::string &path, std::string *err, long long *bytes) {
   for (uint32_t k = 0; k < D; k++) fat[next++] = DIFSECT;
 
   // 5. Write it all out, in the order laid out above. Every part is padded to a full sector.
-  FILE *fo = fopen(path.c_str(), "wb");
+  FILE *fo = openFile(path, "wb");
   if (!fo) {
     if (err) *err = "can't write " + path;
     return false;
@@ -531,7 +552,7 @@ bool Cfb::write(const std::string &path, std::string *err, long long *bytes) {
     if (s.file.empty()) {
       fwrite(s.data.data(), 1, s.data.size(), fo);
     } else {
-      FILE *fi = fopen(s.file.c_str(), "rb");
+      FILE *fi = openFile(s.file, "rb");
       if (!fi) {
         fclose(fo);
         if (err) *err = "can't read " + s.file;
@@ -751,7 +772,7 @@ struct WavData {
 // Finds the format and the PCM data of a WAV file. Only the "fmt " and "data" chunks matter;
 // everything else (bext, iXML, LIST ...) is skipped. Returns false for anything that isn't PCM WAV.
 bool wavData(const std::string &path, WavData *w) {
-  FILE *f = fopen(path.c_str(), "rb");
+  FILE *f = openFile(path, "rb");
   if (!f) return false;
   unsigned char h[12];
   if (fread(h, 1, 12, f) != 12 || memcmp(h, "RIFF", 4) || memcmp(h + 8, "WAVE", 4)) {
@@ -795,11 +816,14 @@ bool wavData(const std::string &path, WavData *w) {
   return false;
 }
 
-// one channel (or the average of all channels, ch = -1) of an interleaved PCM file as raw mono PCM
-bool extractChannel(const std::string &src, const WavData &w, int ch, const std::string &out) {
-  FILE *fi = fopen(src.c_str(), "rb");
+// Writes one channel (or the average of all channels, ch = -1) of an interleaved PCM file as mono
+// PCM into `out`. `header` is written first: empty for raw PCM (embedded audio, where the AAF
+// adds the header itself), or a full WAV header when the result is a WAV file of its own.
+bool extractChannel(const std::string &src, const WavData &w, int ch, const std::string &out,
+                    const Bytes &header = Bytes()) {
+  FILE *fi = openFile(src, "rb");
   if (!fi) return false;
-  FILE *fo = fopen(out.c_str(), "wb");
+  FILE *fo = openFile(out, "wb");
   if (!fo) {
     fclose(fi);
     return false;
@@ -809,6 +833,7 @@ bool extractChannel(const std::string &src, const WavData &w, int ch, const std:
 #else
   fseeko(fi, (off_t)w.off, SEEK_SET);
 #endif
+  if (!header.empty()) fwrite(header.data(), 1, header.size(), fo);
   int nb = w.bits / 8, n = w.channels, frame = nb * n;
   uint64_t frames = w.size / frame;
   std::vector<unsigned char> in((size_t)frame * 65536), outb((size_t)nb * 65536);
@@ -842,6 +867,75 @@ bool extractChannel(const std::string &src, const WavData &w, int ch, const std:
   fclose(fi);
   fclose(fo);
   return ok;
+}
+
+// The header of a mono PCM WAV file: RIFF, "fmt " and "data" chunk heads, 44 bytes. With
+// `bext`, a Broadcast WAV "bext" chunk goes between "fmt " and "data": it carries the time
+// reference (samples since midnight), so Pro Tools and Nuendo can spot a linked file to its
+// original time stamp, and AAFUGO as the originator.
+Bytes monoWavHeader(int rate, int bits, uint64_t frames, bool bext = false, uint64_t timeRef = 0,
+                    const std::string &description = "") {
+  int nb = bits / 8;
+  uint64_t dataBytes = frames * (uint64_t)nb;
+  const uint32_t bextSize = 602;  // the fixed part of a version 1 bext chunk
+  uint64_t riff = 36 + dataBytes + (bext ? 8 + bextSize : 0);
+  Bytes h;
+  h += "RIFF";
+  put32(h, (uint32_t)std::min<uint64_t>(0xFFFFFFFFu, riff));
+  h += "WAVEfmt ";
+  put32(h, 16);
+  put16(h, 1);  // PCM
+  put16(h, 1);  // one channel
+  put32(h, (uint32_t)rate);
+  put32(h, (uint32_t)(rate * nb));
+  put16(h, (unsigned)nb);
+  put16(h, (unsigned)bits);
+  if (bext) {
+    // The bext chunk: description (256), originator (32), originator reference (32),
+    // date "yyyy-mm-dd" (10), time "hh:mm:ss" (8), time reference (2 x 32 bit), version (2),
+    // UMID (64), loudness fields (10), reserved (180). Unused text stays zero.
+    Bytes b(bextSize, '\0');
+    auto text = [&](size_t at, size_t len, const std::string &v) {
+      for (size_t i = 0; i < len && i < v.size(); i++) b[at + i] = v[i];
+    };
+    text(0, 256, description);
+    text(256, 32, "AAFUGO");
+    std::time_t t = std::time(nullptr);
+    char date[16], clock[16];
+    std::strftime(date, sizeof date, "%Y-%m-%d", std::localtime(&t));
+    std::strftime(clock, sizeof clock, "%H:%M:%S", std::localtime(&t));
+    text(320, 10, date);
+    text(330, 8, clock);
+    for (int i = 0; i < 8; i++) b[338 + i] = (char)((timeRef >> (8 * i)) & 255);
+    b[346] = 1;  // version 1
+    h += "bext";
+    put32(h, bextSize);
+    h += b;
+  }
+  h += "data";
+  put32(h, (uint32_t)std::min<uint64_t>(0xFFFFFFFFu, dataBytes));
+  return h;
+}
+
+// A file path as a "file://" URL, the way AAF locators name linked media: forward slashes,
+// a leading slash before a Windows drive letter, and every byte outside the plain URL
+// characters written as %XX (so spaces and umlauts survive).
+std::string fileUrl(const std::string &absPath) {
+  std::string p = absPath;
+  std::replace(p.begin(), p.end(), '\\', '/');
+  if (p.empty() || p[0] != '/') p = "/" + p;
+  std::string u = "file://";
+  const char *hexd = "0123456789ABCDEF";
+  for (unsigned char c : p) {
+    if (isalnum(c) || c == '/' || c == '-' || c == '_' || c == '.' || c == '~' || c == ':') {
+      u += (char)c;
+    } else {
+      u += '%';
+      u += hexd[c >> 4];
+      u += hexd[c & 15];
+    }
+  }
+  return u;
 }
 
 // Path helpers: file name, file name without extension, folder.
@@ -936,6 +1030,23 @@ AafSummary writeAaf(const Session &sessionIn, const std::string &path, const Aaf
   const int fps = std::max(1, (int)std::lround(s.fps));
   std::string tmp = opt.tmpDir.empty() ? dirName(path) : opt.tmpDir;
   std::vector<std::string> tmpFiles;
+
+  // Linked media: the audio goes into WAV files of its own in the media folder (created here),
+  // and the AAF only points at them. The folder's absolute path goes into the locators.
+  std::string mediaDir;
+  std::set<std::string> mediaNames;  // file names given out so far, kept unique
+  if (opt.linked) {
+    mediaDir = opt.mediaDir.empty() ? dirName(path) + "/" + stem(path) + " Audio Files" : opt.mediaDir;
+    std::error_code ec;
+    std::filesystem::path md = std::filesystem::u8path(mediaDir);
+    std::filesystem::create_directories(md, ec);
+    if (!std::filesystem::is_directory(md, ec)) {
+      sum.error = "can't create the media folder " + mediaDir;
+      return sum;
+    }
+    mediaDir = std::filesystem::absolute(md, ec).u8string();
+    sum.mediaDir = mediaDir;
+  }
   Pool pool;
   Bytes now = timestamp();
 
@@ -1034,20 +1145,6 @@ AafSummary writeAaf(const Session &sessionIn, const std::string &path, const Aaf
       addMob(tape, tp.id);
     }
 
-    // the channel's PCM: the file itself when mono, else one channel (or the downmix) staged as
-    // raw PCM in a temporary file next to the export (deleted when the AAF is written)
-    std::string file = src.path;
-    uint64_t off = w.off, size = (uint64_t)frames * (w.bits / 8) * w.channels;
-    if (w.channels > 1 || ch < 0) {
-      char nm[64];
-      snprintf(nm, sizeof nm, ".aafugo_%zu_%d.pcm", tmpFiles.size(), ch);
-      file = tmp + "/" + nm;
-      if (!extractChannel(src.path, w, ch, file)) return Bytes();
-      tmpFiles.push_back(file);
-      off = 0;
-      size = (uint64_t)frames * (w.bits / 8);
-    }
-
     // the media name the mixer sees: "Rain.L" / "Rain.R" for stereo, "Rain.3" for more channels
     std::string name = base;
     if (ch < 0)
@@ -1057,31 +1154,54 @@ AafSummary writeAaf(const Session &sessionIn, const std::string &path, const Aaf
     else if (w.channels > 2)
       name = stem(src.path) + "." + std::to_string(ch + 1);
 
+    // The channel's audio. Embedded: the file itself when mono, else one channel (or the
+    // downmix) staged as raw PCM in a temporary file next to the export (deleted when the AAF
+    // is written). Linked: always a mono Broadcast WAV of its own in the media folder, named
+    // after the media ("Rain.L.wav"), with the original time stamp in its bext chunk.
+    std::string file = src.path, mediaFile;
+    uint64_t off = w.off, size = (uint64_t)frames * (w.bits / 8) * w.channels;
+    if (opt.linked) {
+      // a mono file keeps its own name, without a second ".wav"
+      const std::string mediaName = name == base ? stem(src.path) : name;
+      std::string fn = mediaName, low;
+      for (int k = 2;; k++) {  // two different source folders can hold files of the same name
+        low = fn;
+        std::transform(low.begin(), low.end(), low.begin(), ::tolower);
+        if (mediaNames.insert(low).second) break;
+        fn = mediaName + " " + std::to_string(k);
+      }
+      mediaFile = mediaDir + "/" + fn + ".wav";
+      Bytes header = monoWavHeader(w.rate, w.bits, (uint64_t)frames, true, src.timeRef, name);
+      if (!extractChannel(src.path, w, ch < 0 ? -1 : (w.channels > 1 ? ch : 0), mediaFile, header)) return Bytes();
+      sum.mediaFiles++;
+    } else if (w.channels > 1 || ch < 0) {
+      char nm[64];
+      snprintf(nm, sizeof nm, ".aafugo_%zu_%d.pcm", tmpFiles.size(), ch);
+      file = tmp + "/" + nm;
+      if (!extractChannel(src.path, w, ch, file)) return Bytes();
+      tmpFiles.push_back(file);
+      off = 0;
+      size = (uint64_t)frames * (w.bits / 8);
+    }
+
     // the SourceMob that owns the audio
     Bytes srcId = newMobId(), mmId = newMobId();
     Obj *sm = pool.make("3700");
     mobProps(sm, name + ".PHYS", srcId);
     slot(sm, 1, "", sr, sourceClip(frames, tp.id, 1, (long long)src.timeRef), 1);
-    // embedded RIFF WAVE, the way Nuendo writes it (and Pro Tools reads it): a WAVEDescriptor whose
-    // Summary is the file's 44-byte header, the essence the whole mono WAV file
-    int nb = w.bits / 8;
-    Bytes wav;
-    uint64_t dataBytes = (uint64_t)frames * nb;
-    wav += "RIFF";
-    put32(wav, (uint32_t)std::min<uint64_t>(0xFFFFFFFFu, 36 + dataBytes));
-    wav += "WAVEfmt ";
-    put32(wav, 16);
-    put16(wav, 1);
-    put16(wav, 1);
-    put32(wav, (uint32_t)w.rate);
-    put32(wav, (uint32_t)(w.rate * nb));
-    put16(wav, (unsigned)nb);
-    put16(wav, (unsigned)w.bits);
-    wav += "data";
-    put32(wav, (uint32_t)std::min<uint64_t>(0xFFFFFFFFu, dataBytes));
+    // RIFF WAVE, the way Nuendo writes it (and Pro Tools reads it): a WAVEDescriptor whose
+    // Summary is the mono file's 44-byte header. Embedded, the essence is the whole mono WAV
+    // inside the AAF; linked, the descriptor carries a locator with the file's URL instead.
+    Bytes wav = monoWavHeader(w.rate, w.bits, (uint64_t)frames);
     Obj *desc = pool.make("2c00");
     desc->set(0x3801, wav).set(0x3001, rational(w.rate, 1)).set(0x3002, i64(frames));
-    desc->set(0x3004, weak(TAG_CONTAINER, CONTAINER_AAF()), 0x02).set(0x3005, weak(TAG_CODEC, CODEC_WAVE()), 0x02);
+    desc->set(0x3004, weak(TAG_CONTAINER, opt.linked ? CONTAINER_EXTERNAL() : CONTAINER_AAF()), 0x02);
+    desc->set(0x3005, weak(TAG_CODEC, CODEC_WAVE()), 0x02);
+    if (opt.linked) {
+      Obj *loc = pool.make("3200");  // NetworkLocator
+      loc->set(0x4001, utf16z(fileUrl(mediaFile)));
+      desc->vec(0x2f01, "Locator").objs.push_back(loc);
+    }
     sm->ref(0x4701, "EssenceDescription", desc);
     addMob(sm, srcId);
 
@@ -1091,11 +1211,13 @@ AafSummary writeAaf(const Session &sessionIn, const std::string &path, const Aaf
     slot(mm, 1, "", sr, sourceClip(frames, srcId, 1, 0), 1);
     addMob(mm, mmId);
 
-    // the audio itself: header + PCM, streamed from the file when the AAF is written
-    Obj *ed = pool.make("2300");
-    ed->set(0x2701, srcId);
-    ed->stream(0x2702, "Data", file, off, size, wav);
-    addEssence(ed, srcId);
+    // the audio itself (embedded only): header + PCM, streamed from the file when the AAF is written
+    if (!opt.linked) {
+      Obj *ed = pool.make("2300");
+      ed->set(0x2701, srcId);
+      ed->stream(0x2702, "Data", file, off, size, wav);
+      addEssence(ed, srcId);
+    }
     masters[key] = mmId;
     return mmId;
   };
