@@ -226,6 +226,7 @@ class Window {
   void hover(int x, int y);
   void updateClick();
   void updateMenu(POINT screen);
+  void logMenu(POINT screen);
 };
 
 }  // namespace ui

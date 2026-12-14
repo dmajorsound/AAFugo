@@ -36,6 +36,7 @@
 #include "../core/session.h"
 #include "boarding_pass.h"
 #include "export_dialog.h"
+#include "log.h"
 #include "terminal.h"
 #include "theme.h"
 #include "update.h"
@@ -93,6 +94,7 @@ extern char **environ;
 #define REAPERAPI_WANT_SetProjExtState
 #define REAPERAPI_WANT_GetMediaSourceFileName
 #define REAPERAPI_WANT_GetThemeColor
+#define REAPERAPI_WANT_GetResourcePath
 #include "../../third_party/reaper-sdk/sdk/reaper_plugin.h"
 #include "../../third_party/reaper-sdk/sdk/reaper_plugin_functions.h"
 
@@ -135,6 +137,13 @@ static void openManualPage(const char *url) {
 }
 
 // ---------------------------------------------------------------- export
+
+// Tells the user that something went wrong and writes it to AAFUGO's log, so the footer of the
+// next AAFUGO window shows it and it can be sent to support.
+static void fail(const std::string &msg) {
+  aafugo::logError(msg);
+  ShowMessageBox(msg.c_str(), kTitle, 0);
+}
 
 // items REAPER has to render before they travel: take FX, playrate, pitch, stretch markers
 static bool needsRender(MediaItem *it) {
@@ -531,7 +540,7 @@ static std::string sizeOf(const fs::path &p) {
 //      the session itself stays as it was)
 //   4. for AAF: render the stereo guide mix over the video's range (when chosen)
 //   5. copy the video along (when chosen), write the file and show what went out on the boarding pass
-static void exportSession(aafugo::ExportTarget target) {
+static void exportSteps(aafugo::ExportTarget target) {
   // Step 1: the project must have a file. We save it, so the .rpp on disk matches what the user
   // sees, and read it with the core parser. The export window shows what was read. The project
   // is saved again afterwards, so the remembered folder and names are kept in it.
@@ -546,7 +555,7 @@ static void exportSession(aafugo::ExportTarget target) {
   try {
     s = aafugo::loadRpp(fn);
   } catch (std::exception &e) {
-    ShowMessageBox(e.what(), kTitle, 0);
+    fail(std::string("Could not read the project: ") + e.what());
     return;
   }
   if (!askDestination(&target, fn, s)) return;
@@ -577,7 +586,7 @@ static void exportSession(aafugo::ExportTarget target) {
         keepChosenTracks(r2, choice);
         s = r2;
       } catch (std::exception &e) {
-        ShowMessageBox((std::string("Rendering failed, nothing exported: ") + e.what()).c_str(), kTitle, 0);
+        fail(std::string("Rendering failed, nothing exported: ") + e.what());
         std::remove(copy.c_str());
         return;
       }
@@ -588,7 +597,7 @@ static void exportSession(aafugo::ExportTarget target) {
   // Step 4: the export folder.
   fs::create_directories(dir, ec);
   if (!fs::is_directory(dir, ec)) {
-    ShowMessageBox(("Can't create the folder " + choice.folder + ". Nothing exported.").c_str(), kTitle, 0);
+    fail("Can't create the folder " + choice.folder + ". Nothing exported.");
     return;
   }
 
@@ -608,7 +617,7 @@ static void exportSession(aafugo::ExportTarget target) {
   if (target == aafugo::kTargetDawProject) {
     aafugo::ExportSummary r = aafugo::writeDawProject(s, out.u8string());
     if (!r.error.empty()) {
-      ShowMessageBox(("Export failed: " + r.error).c_str(), kTitle, 0);
+      fail("Export failed: " + r.error);
       return;
     }
     pass.onBoard = {
@@ -643,7 +652,7 @@ static void exportSession(aafugo::ExportTarget target) {
     // Write the AAF, then note what went out.
     aafugo::AafSummary r = aafugo::writeAaf(s, out.u8string(), o);
     if (!r.ok) {
-      ShowMessageBox(("Export failed: " + r.error).c_str(), kTitle, 0);
+      fail("Export failed: " + r.error);
       return;
     }
     pass.onBoard = {{r.tracks, "tracks"},
@@ -662,8 +671,10 @@ static void exportSession(aafugo::ExportTarget target) {
       pass.baggage.push_back({fs::u8path(guide).filename().u8string(), "Guide mix \xc2\xb7 " + lengthText(ge - gs)});
       pass.notes.push_back(video ? "Stereo guide mix on top, as long as the video."
                                  : "Stereo guide mix on top (no video found: the whole project).");
-    } else if (choice.guide)
+    } else if (choice.guide) {
       pass.notes.push_back("The guide mix could not be rendered.");
+      aafugo::logError("The guide mix could not be rendered.");
+    }
     char b[200];
     snprintf(b, sizeof b, "Pan on %d tracks, automated on %d. Volume automation on %d tracks.", r.pans, r.panAutomation,
              r.volumeAutomation);
@@ -671,10 +682,26 @@ static void exportSession(aafugo::ExportTarget target) {
     if (r.renamed) pass.notes.push_back("Duplicate track names got a number.");
   }
 
-  // The video copy (when chosen), then the boarding pass.
+  // The video copy (when chosen), then the boarding pass. The log notes what went out.
   if (choice.copyVideo) copyVideos(dir, s, &pass);
+  std::string written = "Exported " + pass.passenger + " (" + pass.travelClass + "):";
+  for (auto &n : pass.onBoard) written += " " + std::to_string(n.first) + " " + n.second + ",";
+  written.back() = '.';
+  aafugo::logInfo(written);
   applyLook();
   aafugo::runBoardingPass(GetMainHwnd(), pass);
+}
+
+// The export from the menu, guarded: an unexpected error anywhere in it is caught, shown and
+// written to the log instead of taking REAPER down.
+static void exportSession(aafugo::ExportTarget target) {
+  try {
+    exportSteps(target);
+  } catch (std::exception &e) {
+    fail(std::string("AAFUGO ran into an unexpected error: ") + e.what());
+  } catch (...) {
+    fail("AAFUGO ran into an unexpected error.");
+  }
 }
 
 // ---------------------------------------------------------------- non-audio sorting
@@ -1075,6 +1102,7 @@ extern "C" REAPER_PLUGIN_DLL_EXPORT int REAPER_PLUGIN_ENTRYPOINT(REAPER_PLUGIN_H
   aafugo::exportDialogSetInstance(hInstance);
   // Unload: take our hooks out again.
   if (!rec) {
+    aafugo::logShutdown();  // a normal quit: no crash to report next time
     plugin_register("-hookcommand2", (void *)onAction);
     plugin_register("-hookcustommenu", (void *)menuHook);
     return 0;
@@ -1083,6 +1111,9 @@ extern "C" REAPER_PLUGIN_DLL_EXPORT int REAPER_PLUGIN_ENTRYPOINT(REAPER_PLUGIN_H
   // Load: check that this REAPER speaks our SDK version and fetch the API functions.
   if (rec->caller_version != REAPER_PLUGIN_VERSION || !rec->GetFunc) return 0;
   if (REAPERAPI_LoadAPI(rec->GetFunc) != 0) return 0;
+
+  // The log lives in REAPER's resource folder, in "AAFUGO" (see log.h).
+  aafugo::logInit((std::filesystem::u8path(GetResourcePath()) / "AAFUGO").u8string());
   // the 0.1 id stays (keeps shortcuts): it is now the Nuendo / Cubase AAF
 
   // Register the actions. The string ids are what REAPER stores for shortcuts and toolbars,

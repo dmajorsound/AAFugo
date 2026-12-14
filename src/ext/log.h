@@ -1,0 +1,44 @@
+// AAFUGO - session export for REAPER
+// Copyright (C) 2026 dmajorsound. Licensed under the GNU GPL v2 or later.
+//
+// AAFUGO's log: a small text file in REAPER's resource folder ("AAFUGO/aafugo.log") that notes each export and every
+// error. When errors were written since REAPER started, the AAFUGO windows show a blinking red note in the footer;
+// a click saves the log as a file or opens a mail to support@dmajorsound.com.
+//
+// A crash of REAPER can't be written down while it happens. Instead AAFUGO leaves a marker file while REAPER runs and
+// removes it when REAPER quits normally; a marker found at the next start means the last session ended in a crash,
+// and that is logged as an error.
+//
+// Nothing is sent anywhere by itself: the mail opens in the user's own mail program and they send it.
+
+#pragma once
+
+#include <string>
+
+namespace aafugo {
+
+// Starts the log in `folder` (created if needed): trims a long log, notes the start and checks for the crash marker.
+void logInit(const std::string &folder);
+
+// Removes the crash marker; called when REAPER unloads the extension (a normal quit).
+void logShutdown();
+
+// Writes a line to the log. An error also counts for the footer note.
+void logInfo(const std::string &text);
+void logError(const std::string &text);
+
+// The errors written since REAPER started (the crash of the last session included), and the log file's path.
+int logErrorCount();
+std::string logPath();
+
+// Called once the user saved or sent the log: the footer note goes away until the next error.
+void logAcknowledge();
+
+// Copies the log into `folder` as "AAFUGO log <date>.txt". Returns the new file's path, or "" when it failed.
+std::string logSaveCopy(const std::string &folder);
+
+// Opens a new mail to support@dmajorsound.com in the user's mail program, with a subject and a note to attach the
+// log file at `attachPath` (a mail link can't attach files itself).
+void logOpenSupportMail(const std::string &attachPath);
+
+}  // namespace aafugo

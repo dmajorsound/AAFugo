@@ -4,7 +4,7 @@
 # (ui_kit) with the drawing pieces they share with OLAAF: the look's colors (theme), smooth rounded
 # shapes (round), the dmajorsound mark (logo) and the embedded fonts Mulish and Red Hat Mono (fonts,
 # fonts_data on Windows and Mac).
-set(EXT_SRC main.cpp update.cpp ui_kit.cpp export_dialog.cpp terminal.cpp boarding_pass.cpp theme.cpp round.cpp
+set(EXT_SRC main.cpp update.cpp log.cpp ui_kit.cpp export_dialog.cpp terminal.cpp boarding_pass.cpp theme.cpp round.cpp
             logo.cpp fonts.cpp)
 if(WIN32 OR APPLE)
   list(APPEND EXT_SRC fonts_data.cpp)

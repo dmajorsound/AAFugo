@@ -12,7 +12,7 @@ swell="$here/third_party/reaper-sdk/WDL/swell"
 # The test picture: the window's code with the stand-ins of the test, the core library for reading the session,
 # and SWELL's function table.
 g++ -std=c++17 -O1 -DAAFUGO_DIALOG_TEST -DSWELL_PROVIDED_BY_APP -I"$swell" -o "$out/render_export_window" \
-  "$here/tests/render_export_window.cpp" "$here/src/ext/export_dialog.cpp" "$here/src/ext/ui_kit.cpp" \
+  "$here/tests/render_export_window.cpp" "$here/src/ext/export_dialog.cpp" "$here/src/ext/ui_kit.cpp" "$here/src/ext/log.cpp" \
   "$here/src/ext/terminal.cpp" "$here/src/ext/boarding_pass.cpp" "$here/src/ext/theme.cpp" \
   "$here/src/ext/round.cpp" "$here/src/ext/logo.cpp" "$here/src/ext/fonts.cpp" "$here/src/core/session.cpp" \
   "$swell/swell-modstub-generic.cpp" -ldl -lpthread

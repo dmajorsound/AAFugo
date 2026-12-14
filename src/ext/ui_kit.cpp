@@ -15,6 +15,7 @@
 #include <cstring>
 
 #include "fonts.h"
+#include "log.h"
 #include "logo.h"
 #include "round.h"
 #include "update.h"
@@ -646,28 +647,67 @@ void Window::updateClick() {
   }
 }
 
+// Adds an item at the end of a popup menu, greyed out when not `enabled`.
+static void addMenuItem(HMENU m, int id, const char *text, bool enabled) {
+#ifdef _WIN32
+  AppendMenuW(m, MF_STRING | (enabled ? 0 : MF_GRAYED), id, uiWide(text).c_str());
+#else
+    // SWELL has no AppendMenu: the item is inserted at the end.
+    MENUITEMINFO mi;
+    memset(&mi, 0, sizeof(mi));
+    mi.cbSize = sizeof(mi);
+    mi.fMask = MIIM_TYPE | MIIM_ID | MIIM_STATE;
+    mi.fType = MFT_STRING;
+    mi.fState = enabled ? MFS_ENABLED : MFS_GRAYED;
+    mi.wID = (UINT)id;
+    mi.dwTypeData = (char *)text;
+    InsertMenuItem(m, GetMenuItemCount(m), TRUE, &mi);
+#endif
+}
+
+// A click on the log note: save the log as a file, send it to support, or show where it is. Saving or sending
+// takes the note away until the next error.
+void Window::logMenu(POINT screen) {
+  HMENU m = CreatePopupMenu();
+  addMenuItem(m, 1, "Save log\xe2\x80\xa6", true);
+  addMenuItem(m, 2, "Send to support\xe2\x80\xa6", true);
+#ifdef _WIN32
+  addMenuItem(m, 3, "Show log in Explorer", true);
+#else
+    addMenuItem(m, 3, "Show log in Finder", true);
+#endif
+  int cmd = TrackPopupMenu(m, TPM_NONOTIFY | TPM_RETURNCMD, screen.x, screen.y, 0, hwnd, NULL);
+  DestroyMenu(m);
+  if (cmd == 1) {
+    std::string dir;
+    if (!pickFolder(hwnd, "AAFUGO: choose where the log is saved", updateFolder(), &dir)) return;
+    std::string copy = logSaveCopy(dir);
+    if (copy.empty()) {
+      tell(hwnd, "The log could not be saved in " + dir + ".");
+      return;
+    }
+    revealInFileBrowser(copy);
+  } else if (cmd == 2) {
+    // A copy goes into the download folder and is shown next to the new mail, so it can be dragged in.
+    std::string copy = logSaveCopy(updateFolder());
+    if (copy.empty()) copy = logPath();
+    revealInFileBrowser(copy);
+    logOpenSupportMail(copy);
+  } else if (cmd == 3)
+    revealInFileBrowser(logPath());
+  if (cmd == 1 || cmd == 2) {
+    logAcknowledge();
+    logErrors = 0;
+  }
+}
+
 // A right-click on the update note: download and install, download only, the download folder and the release page.
 void Window::updateMenu(POINT screen) {
   std::string path;
   int dl = updateDownloadState(nullptr, &path, nullptr);
   bool direct = !updateAssetUrl().empty();
   HMENU m = CreatePopupMenu();
-  auto add = [&](int id, const char *text, bool enabled) {
-#ifdef _WIN32
-    AppendMenuW(m, MF_STRING | (enabled ? 0 : MF_GRAYED), id, uiWide(text).c_str());
-#else
-      // SWELL has no AppendMenu: the item is inserted at the end.
-      MENUITEMINFO mi;
-      memset(&mi, 0, sizeof(mi));
-      mi.cbSize = sizeof(mi);
-      mi.fMask = MIIM_TYPE | MIIM_ID | MIIM_STATE;
-      mi.fType = MFT_STRING;
-      mi.fState = enabled ? MFS_ENABLED : MFS_GRAYED;
-      mi.wID = (UINT)id;
-      mi.dwTypeData = (char *)text;
-      InsertMenuItem(m, GetMenuItemCount(m), TRUE, &mi);
-#endif
-  };
+  auto add = [&](int id, const char *text, bool enabled) { addMenuItem(m, id, text, enabled); };
   if (dl == 2) {
     add(3, "Install now", true);
 #ifdef _WIN32
@@ -722,7 +762,11 @@ void Window::click(int x, int y) {
     onLookChanged();
   } else if (copy.id == H_UPDATE)
     updateClick();
-  else if (copy.id != H_LOOK_BG)
+  else if (copy.id == H_LOG) {
+    POINT p = {copy.r.left, copy.r.top};
+    ClientToScreen(hwnd, &p);
+    logMenu(p);
+  } else if (copy.id != H_LOOK_BG)
     onClick(copy);
   redraw();
 }
@@ -761,7 +805,9 @@ INT_PTR Window::handle(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
       onInit();
       layoutZoom();
       SetTimer(hwnd, kUpdTimer, 1000, NULL);  // is there a newer AAFUGO?
-      return 0;                               // the focus is set by the window
+      logErrors = logErrorCount();            // errors in the log blink in the footer
+      if (logErrors) SetTimer(hwnd, kBlinkTimer, 700, NULL);
+      return 0;  // the focus is set by the window
     }
 
     case WM_TIMER:
@@ -781,7 +827,7 @@ INT_PTR Window::handle(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
       } else if (wp == kDlTimer) {
         if (updateDownloadState(nullptr, nullptr, nullptr) != 1) {  // there, or failed: no more polling or blinking
           KillTimer(hwnd, kDlTimer);
-          KillTimer(hwnd, kBlinkTimer);
+          if (!logErrors) KillTimer(hwnd, kBlinkTimer);  // the log note keeps blinking
           blinkOn = true;
         }
         redraw();
