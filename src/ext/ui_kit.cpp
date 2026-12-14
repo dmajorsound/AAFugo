@@ -474,11 +474,12 @@ void Window::paintTop(const Gfx &g) {
          "The look of AAFugo: System (your REAPER theme), Dark or Light.");
   paintIcon(g, L, mid - 16, 32);
 
-  // "AAF" in blue, "ugo" in the text color, and the version under it.
+  // "AAF" in blue, "ugo" in the text color, and the version under it. The boxes of the name reach a little below
+  // the version's top, so the tail of the "g" is not cut off; the "g" stands to the right of the short version.
   double aw = g.width(fWord, "AAF");
-  g.text(fWord, kBlue, "AAF", nx, mid - 19, nx + aw + 2, mid + 7, DT_LEFT);
-  g.text(fWord, kInk, "ugo", nx + aw, mid - 19, wordR + 4, mid + 7, DT_LEFT);
-  g.text(fTiny, kMute, "V " AAFUGO_VERSION_STRING, nx + 1, mid + 6, wordR + 40, mid + 20, DT_LEFT);
+  g.text(fWord, kBlue, "AAF", nx, mid - 21, nx + aw + 2, mid + 12, DT_LEFT);
+  g.text(fWord, kInk, "ugo", nx + aw, mid - 21, wordR + 4, mid + 12, DT_LEFT);
+  g.text(fTiny, kMute, "V " AAFUGO_VERSION_STRING, nx + 1, mid + 7, wordR + 40, mid + 21, DT_LEFT);
 
   g.text(fBody, kMute, topCaption(), wordR + 22, mid - 10, W / 2 + 60, mid + 10, DT_LEFT);
   g.text(fMono, kMute, topRight(), W / 2 + 60, mid - 10, W - 24, mid + 10, DT_RIGHT);
