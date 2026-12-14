@@ -254,10 +254,11 @@ void ExportWindow::paintTarget(const Gfx &g) {
     formats.push_back(
         {"DAWproject", "The open DAWproject format: Nuendo and Cubase 14 and later, Studio One, Bitwig."});
   double r = segments(g, 128, 116, 148, formats, c.target == kTargetDawProject ? 1 : 0, H_FORMAT);
-  const char *hint = c.target == kTargetProTools ? "Clip gain, fades, crossfades, volume and pan. Our reference format."
-                     : c.target == kTargetNuendo
-                         ? "Clip gain, fades, crossfades, volume and pan. Resolve leaves the pan out."
-                         : "For Nuendo and Cubase 14 or later. Also Studio One and Bitwig.";
+  const char *hint =
+      c.target == kTargetProTools ? "Clip gain, fades, crossfades, volume and pan. Our reference format."
+      : c.target == kTargetNuendo
+          ? "Clip gain, fades, crossfades, volume and pan. Resolve: pan the tracks and Guide.L / .R by hand."
+          : "For Nuendo and Cubase 14 or later. Also Studio One and Bitwig.";
   g.text(fSmall, kMute, hint, r + 16, 116, kR, 148, DT_LEFT);
   g.fill(0, 160, kW, 161, kLine);
 }

@@ -559,7 +559,8 @@ static void preflight(Session &s, size_t nameLimit = 31) {
     if (nb) F.push_back({"warning", "Pan on stereo tracks stays out", bal});
 
     // DaVinci Resolve reads the AAF but not its pan ("Mono Audio Pan is not supported"): the clips
-    // arrive in the middle. Pro Tools, Nuendo and Cubase read it, so this is only a note.
+    // arrive in the middle, and the guide mix comes in as two mono tracks (Guide.L, Guide.R) that
+    // both sit in the middle too. Pro Tools, Nuendo and Cubase read the pan, so this is only a note.
     std::string mono;
     int nm = 0;
     for (auto &t : s.tracks)
@@ -567,7 +568,9 @@ static void preflight(Session &s, size_t nameLimit = 31) {
         mono += (mono.empty() ? "" : ", ") + t.name;
     if (nm) {
       std::snprintf(b, sizeof b, "Resolve leaves the pan of %d track%s out", nm, plural(nm));
-      F.push_back({"note", b, mono + (nm > 4 ? " ..." : "") + " - set it by hand in Fairlight"});
+      F.push_back(
+          {"note", b,
+           mono + (nm > 4 ? " ..." : "") + " - set it by hand in Fairlight, and pan Guide.L / .R hard left and right"});
     }
     if (nf) F.push_back({"warning", "Folder pan or automation stays out", fold + " - folder faders are included"});
     int cm = 0;
