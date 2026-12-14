@@ -1427,7 +1427,7 @@ AafSummary writeAaf(const Session &sessionIn, const std::string &path, const Aaf
           }
           node = og;
         }
-        double fg = tr.folderGain;
+        double fg = opt.foldFolders ? tr.folderGain : 1.0;
         if (!tr.volEnv.empty() && totalS > 0) {
           Obj *og = opGroup(OP_GAIN(), total, node);
           auto pts = envPoints(tr.volEnv, totalS);

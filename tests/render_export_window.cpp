@@ -263,6 +263,7 @@ int main(int argc, char **argv) {
       if (!cl.needsRender.empty() && !cl.muted) c.renderItems++;
   }
   if (c.tracks.size() > 3) c.tracks[3].include = false;
+  c.folderLevels = folderLevelsText(s);
   setThemeMode(argc > 3 && !strcmp(argv[3], "dark") ? 1 : 2);
 
   svg.clear();

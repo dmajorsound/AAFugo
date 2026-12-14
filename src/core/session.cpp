@@ -1061,4 +1061,25 @@ std::string sortNonAudio(const std::string &text, std::vector<std::pair<std::str
   return r;
 }
 
+// The folders whose level is not 0 dB, named with their level (see session.h). A folder with moving
+// automation is left out here: that never goes into the tracks.
+std::string folderLevelsText(const Session &s) {
+  std::string out;
+  int n = 0;
+  for (auto &t : s.tracks) {
+    if (!t.isFolder || !t.volEnv.empty() || std::fabs(t.volume - 1.0) < 1e-6) continue;
+    if (++n > 3) continue;
+    char b[64];
+    if (t.volume <= 0)
+      std::snprintf(b, sizeof b, " -inf dB");
+    else
+      std::snprintf(b, sizeof b, " %+.1f dB", 20 * std::log10(t.volume));
+    std::string db = b;
+    if (db.size() > 5 && db.compare(db.size() - 5, 5, ".0 dB") == 0) db = db.substr(0, db.size() - 5) + " dB";
+    out += (out.empty() ? "" : ", ") + t.name + db;
+  }
+  if (n > 3) out += " and " + std::to_string(n - 3) + " more";
+  return out;
+}
+
 }  // namespace aafugo

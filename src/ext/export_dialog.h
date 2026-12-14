@@ -49,6 +49,7 @@ struct ExportChoice {
   bool hasVideo = false;     // the session has a video item
   std::string videoInfo;     // its file name and size, shown under the video choice
   int renderItems = 0;       // items with take FX, pitch, playrate or stretch markers
+  std::string folderLevels;  // folders whose level is not 0 dB: "DX Stem -24 dB" (see folderLevelsText)
   std::string names[3];      // the file name for each target (the last one used, else the default)
 
   // The choices: filled in with the defaults (or the last choices), changed by the user.
@@ -60,6 +61,7 @@ struct ExportChoice {
   bool render = true;  // render the items with take FX, pitch or playrate first
   bool copyVideo = false;
   bool guide = true;
+  bool foldFolders = true;  // AAF: folder levels are added into the tracks below them
 
   // Called when the user picks another look with a click on the AAFUGO mark ("system", "dark" or "light").
   std::function<void(const char *look)> saveLook;

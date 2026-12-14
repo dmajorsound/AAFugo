@@ -451,6 +451,7 @@ static bool askChoices(aafugo::ExportTarget target, const std::string &projFile,
   c->render = globalFlag("render", true);
   c->copyVideo = globalFlag("copyVideo", false);
   c->guide = globalFlag("guide", true);
+  c->foldFolders = globalFlag("foldFolders", true);
   c->saveLook = [](const char *look) { SetExtState("AAFUGO", "look", look, true); };
 
   // The session's facts: its file, sample rate, frame rate and start, and its tracks.
@@ -473,6 +474,7 @@ static bool askChoices(aafugo::ExportTarget target, const std::string &projFile,
   // The video line: the file's name and size, or how many files there are.
   c->videoInfo = videoInfoText();
   c->hasVideo = !c->videoInfo.empty();
+  c->folderLevels = aafugo::folderLevelsText(s);
 
   applyLook();
   if (!aafugo::runExportDialog(GetMainHwnd(), *c)) return false;
@@ -482,6 +484,7 @@ static bool askChoices(aafugo::ExportTarget target, const std::string &projFile,
   if (c->renderItems) SetExtState("AAFUGO", "render", c->render ? "1" : "0", true);
   if (c->hasVideo) SetExtState("AAFUGO", "copyVideo", c->copyVideo ? "1" : "0", true);
   if (c->isAaf()) SetExtState("AAFUGO", "guide", c->guide ? "1" : "0", true);
+  if (c->isAaf() && !c->folderLevels.empty()) SetExtState("AAFUGO", "foldFolders", c->foldFolders ? "1" : "0", true);
   SetProjExtState(nullptr, "AAFUGO", "folder", c->folder == defFolder ? "" : c->folder.c_str());
   for (int t = 0; t < 3; t++)
     SetProjExtState(nullptr, "AAFUGO", kNameKeys[t],
@@ -637,6 +640,7 @@ static void exportSteps(aafugo::ExportTarget target) {
     if (target == aafugo::kTargetProTools) o.nameLimit = 31;
     o.tmpDir = dir.u8string();
     o.linked = choice.linked;
+    o.foldFolders = choice.foldFolders;
     if (choice.linked) o.mediaDir = (dir / fs::u8path(choice.name + " Audio Files")).u8string();
 
     // the stereo guide mix, exactly as long as the video (no video: the whole project)

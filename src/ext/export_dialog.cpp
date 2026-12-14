@@ -63,6 +63,7 @@ enum HitId {
   H_RENDER,      // idx 0 render first, 1 as they are
   H_GUIDE,       // the guide mix on or off
   H_VIDEO,       // the video copy on or off
+  H_FOLD,        // folder levels into the tracks, on or off
   H_TRACK,       // idx: the track's index in the list
   H_ALL,         // every track
   H_NOTRACKS,    // no track
@@ -203,6 +204,9 @@ class ExportWindow : public Window {
       case H_VIDEO:
         c.copyVideo = !c.copyVideo;
         break;
+      case H_FOLD:
+        c.foldFolders = !c.foldFolders;
+        break;
       case H_TRACK:
         toggleTrack(c, h.idx);
         break;
@@ -318,8 +322,8 @@ void ExportWindow::paintTracks(const Gfx &g) {
   if (!c.nonAudioLine.empty()) g.text(fSmall, kMute, c.nonAudioLine, l + 2, kListB + 8, r, kListB + 26, DT_LEFT);
 }
 
-// Draws the options on the right: embedded or linked audio, the items that need rendering, the guide mix and the
-// video copy. Choices that don't apply to the format are shown quiet, with the reason.
+// Draws the options on the right: embedded or linked audio, the items that need rendering, the guide mix, the
+// video copy and the folder levels. Choices that don't apply to the format are shown quiet, with the reason.
 void ExportWindow::paintOptions(const Gfx &g) {
   const double l = kColL, r = kR;
   bool aaf = c.isAaf();
@@ -356,6 +360,18 @@ void ExportWindow::paintOptions(const Gfx &g) {
          "A stereo mix of your master, as the top track of the AAF and as a WAV next to it.");
   option(g, l, 420, r, "Copy the video along", c.hasVideo ? c.videoInfo : "There is no video in this session.",
          c.hasVideo && c.copyVideo, c.hasVideo, H_VIDEO, "Copies the video file into the export folder.", c.hasVideo);
+
+  // Folder levels: an AAF has no folders, so a folder's fader (or an envelope that never moves) can be added into
+  // the tracks below it, so they sound as in REAPER. Off, the tracks go out at their own level.
+  bool folders = !c.folderLevels.empty();
+  std::string foldHint = !aaf       ? "AAF only: DAWproject keeps the folders."
+                         : !folders ? "Every folder sits at 0 dB: nothing to add."
+                                    : c.folderLevels;
+  option(g, l, 472, r, "Add folder levels to the tracks", foldHint, aaf && folders && c.foldFolders, aaf && folders,
+         H_FOLD,
+         "An AAF has no folders. On: each folder's level is added into the tracks inside it, so they sound as in "
+         "REAPER. Off: the tracks go out at their own level. Moving folder automation always stays out.",
+         aaf && folders);
 }
 
 // Draws the row with the folder (a click chooses another) and the file name (a real text field over its box).
