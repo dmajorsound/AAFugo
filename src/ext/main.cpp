@@ -7,7 +7,9 @@
 // Everything lives under Extensions > dmajorsound > AAFUGO:
 //
 //   * Export AAF for Pro Tools...         AAF with embedded audio, track names cut at 31 characters
-//   * Export AAF for Nuendo / Cubase...   the same AAF without the name limit
+//   * Export AAF for Nuendo, Resolve, Logic...
+//                                         the same AAF without the name limit: the general AAF for
+//                                         Nuendo, Cubase, DaVinci Resolve (Fairlight) and Logic Pro
 //   * Export DAWproject...                DAWproject 1.0 (Nuendo/Cubase 14+, Studio One, Bitwig)
 //
 //     All three save the project and open the terminal: a departures board with the three
@@ -1080,7 +1082,7 @@ static void menuHook(const char *menuId, void *menu, int flag) {
     g_dmMenu = findOrAddSubmenu(ext, "dmajorsound");
     g_aafMenu = findOrAddSubmenu(g_dmMenu, "AAFUGO");
     if (g_cmdExportPT) addItem(g_aafMenu, g_cmdExportPT, "Export AAF for Pro Tools...");
-    if (g_cmdExport) addItem(g_aafMenu, g_cmdExport, "Export AAF for Nuendo / Cubase...");
+    if (g_cmdExport) addItem(g_aafMenu, g_cmdExport, "Export AAF for Nuendo, Resolve, Logic...");
     if (g_cmdExportDP) addItem(g_aafMenu, g_cmdExportDP, "Export DAWproject...");
     addSep(g_aafMenu);
     if (g_cmdSort) addItem(g_aafMenu, g_cmdSort, "Sort non-audio items onto their own tracks");
@@ -1115,12 +1117,12 @@ extern "C" REAPER_PLUGIN_DLL_EXPORT int REAPER_PLUGIN_ENTRYPOINT(REAPER_PLUGIN_H
 
   // The log lives in REAPER's resource folder, in "AAFUGO" (see log.h).
   aafugo::logInit((std::filesystem::u8path(GetResourcePath()) / "AAFUGO").u8string());
-  // the 0.1 id stays (keeps shortcuts): it is now the Nuendo / Cubase AAF
+  // The 0.1 id stays (it keeps shortcuts): it is now the general AAF for Nuendo, Cubase, Resolve and Logic.
 
   // Register the actions. The string ids are what REAPER stores for shortcuts and toolbars,
   // so they must never change; the second text is the name in the action list.
-  static custom_action_register_t exp = {0, "DMAJORSOUND_AAFUGO_EXPORT", "AAFUGO: Export AAF for Nuendo / Cubase...",
-                                         nullptr};
+  static custom_action_register_t exp = {0, "DMAJORSOUND_AAFUGO_EXPORT",
+                                         "AAFUGO: Export AAF for Nuendo, Resolve, Logic...", nullptr};
   static custom_action_register_t expPT = {0, "DMAJORSOUND_AAFUGO_EXPORT_PROTOOLS",
                                            "AAFUGO: Export AAF for Pro Tools...", nullptr};
   static custom_action_register_t expDP = {0, "DMAJORSOUND_AAFUGO_EXPORT_DAWPROJECT", "AAFUGO: Export DAWproject...",

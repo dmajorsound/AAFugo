@@ -1,9 +1,9 @@
 #pragma once
-// AAF export (Pro Tools, Nuendo/Cubase, Resolve). Port of the Python prototype's aaf_writer.py:
-// embedded or linked PCM (mono per channel; stereo tracks as mono pairs NAME.L / NAME.R, as Nuendo writes
-// them too), fades and crossfades as "Mono Audio Dissolve" transitions, clip gain, track level and
-// pan (constant or automated), the REAPER item channel modes, BWF timecode on a tape mob, plugin
-// lists as comments. The dictionary and object model come from a fixed template (aaf_template.inc).
+// AAF export (Pro Tools, and the general AAF for Nuendo/Cubase, Resolve and Logic). Port of the Python prototype's
+// aaf_writer.py: embedded or linked PCM (mono per channel; stereo tracks as mono pairs NAME.L / NAME.R, as Nuendo
+// writes them too), fades and crossfades as "Mono Audio Dissolve" transitions, clip gain, track level and pan (constant
+// or automated), the REAPER item channel modes, BWF timecode on a tape mob, plugin lists as comments. The dictionary
+// and object model come from a fixed template (aaf_template.inc).
 
 #include <string>
 

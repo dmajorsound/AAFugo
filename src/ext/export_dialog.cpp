@@ -57,7 +57,7 @@ const int IDC_NAMEEDIT = 1001;
 
 // What a clickable area of this window does (the shared ones are in ui_kit.h).
 enum HitId {
-  H_TARGET = 1,  // idx 0 Pro Tools, 1 Nuendo / Cubase
+  H_TARGET = 1,  // idx 0 Pro Tools, 1 Nuendo, Resolve, Logic (and DAWproject)
   H_FORMAT,      // idx 0 AAF, 1 DAWproject
   H_MEDIA,       // idx 0 embedded, 1 linked
   H_RENDER,      // idx 0 render first, 1 as they are
@@ -244,7 +244,8 @@ void ExportWindow::paintTarget(const Gfx &g) {
   label(g, "Export for", kL, 83, 128);
   segments(g, 128, 76, 108,
            {{"Pro Tools", "An AAF that Pro Tools opens: track names up to 31 characters."},
-            {"Nuendo / Cubase", "An AAF or a DAWproject for Nuendo and Cubase."}},
+            {"Nuendo \xc2\xb7 Resolve \xc2\xb7 Logic",
+             "The general AAF for Nuendo, Cubase, DaVinci Resolve and Logic Pro, or a DAWproject."}},
            c.target == kTargetProTools ? 0 : 1, H_TARGET);
 
   label(g, "Format", kL, 123, 128);
@@ -254,8 +255,9 @@ void ExportWindow::paintTarget(const Gfx &g) {
         {"DAWproject", "The open DAWproject format: Nuendo and Cubase 14 and later, Studio One, Bitwig."});
   double r = segments(g, 128, 116, 148, formats, c.target == kTargetDawProject ? 1 : 0, H_FORMAT);
   const char *hint = c.target == kTargetProTools ? "Clip gain, fades, crossfades, volume and pan. Our reference format."
-                     : c.target == kTargetNuendo ? "Full AAF: clip gain, fades, crossfades. Stereo travels as .L / .R."
-                                                 : "For Nuendo and Cubase 14 or later. Also Studio One and Bitwig.";
+                     : c.target == kTargetNuendo
+                         ? "Clip gain, fades, crossfades, volume and pan. Resolve leaves the pan out."
+                         : "For Nuendo and Cubase 14 or later. Also Studio One and Bitwig.";
   g.text(fSmall, kMute, hint, r + 16, 116, kR, 148, DT_LEFT);
   g.fill(0, 160, kW, 161, kLine);
 }
