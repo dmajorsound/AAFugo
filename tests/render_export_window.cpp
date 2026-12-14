@@ -241,11 +241,13 @@ int main(int argc, char **argv) {
   ExportChoice c;
   c.target = state.find("pt") != std::string::npos   ? kTargetProTools
              : state.find("dp") != std::string::npos ? kTargetDawProject
+             : state.find("dv") != std::string::npos ? kTargetResolve
                                                      : kTargetNuendo;
   c.sessionLine = "SpottingDemo.RPP \xc2\xb7 48 kHz \xc2\xb7 30 fps \xc2\xb7 " + s.tc(0);
   c.nonAudioLine = s.nonaudio.empty() ? "" : "1 video item stays in REAPER, not exported.";
   c.names[0] = "SpottingDemo_ProTools";
   c.names[1] = c.names[2] = "SpottingDemo_Nuendo-Cubase";
+  c.names[3] = "SpottingDemo_Resolve";
   c.folder = "/Users/bernd/Documents/REAPER/03 - SpottingDemo/AAFUGO export";
   c.hasVideo = true;
   c.videoInfo = "SpottingDemo_Picture.mp4 \xc2\xb7 18 MB";
@@ -292,7 +294,7 @@ int main(int argc, char **argv) {
     b.gate = s.tc(0);
     b.seat = "48 kHz \xc2\xb7 30 fps";
     b.travelClass = c.target == kTargetDawProject ? "DAWproject" : c.linked ? "Linked BWF" : "Embedded";
-    b.flight = c.target == kTargetProTools ? "AFG 031" : c.target == kTargetNuendo ? "AFG 048" : "AFG 014";
+    b.flight = flightNumber(c.target);
     b.folder = c.folder;
     b.onBoard = {{22, "tracks"}, {89, "clips"}, {99, "fades"}, {8, "crossfades"}, {56, "clip gains"}};
     b.baggage = {{b.passenger, c.linked ? "AAF \xc2\xb7 1.2 MB" : "AAF \xc2\xb7 412 MB"}};

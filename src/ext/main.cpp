@@ -7,9 +7,10 @@
 // Everything lives under Extensions > dmajorsound > AAFUGO:
 //
 //   * Export AAF for Pro Tools...         AAF with embedded audio, track names cut at 31 characters
-//   * Export AAF for Others (Nuendo/Cubase, DaVinci, Logic etc.)...
+//   * Export AAF for DaVinci Resolve...  the AAF with the track level on the clips (Fairlight ignores track levels)
+//   * Export AAF for Others (Nuendo/Cubase, Logic etc.)...
 //                                         the same AAF without the name limit: the general AAF for
-//                                         Nuendo, Cubase, DaVinci Resolve (Fairlight) and Logic Pro
+//                                         Nuendo, Cubase, Logic Pro and others
 //   * Export DAWproject...                DAWproject 1.0 (Nuendo/Cubase 14+, Studio One, Bitwig)
 //
 //     All three save the project and open the terminal: a departures board with the three
@@ -102,7 +103,7 @@ extern char **environ;
 
 namespace fs = std::filesystem;
 
-static int g_cmdExport = 0, g_cmdExportPT = 0, g_cmdExportDP = 0, g_cmdSort = 0, g_cmdManual = 0;
+static int g_cmdExport = 0, g_cmdExportPT = 0, g_cmdExportDP = 0, g_cmdExportDV = 0, g_cmdSort = 0, g_cmdManual = 0;
 // Commands of the update entry. Until the 0.3 dialog brings a footer note like OLAAF has,
 // the update lives as one entry (with a submenu) at the end of the AAFUGO menu.
 static int g_cmdUpd = 0, g_cmdUpdOnly = 0, g_cmdUpdInstall = 0, g_cmdUpdReveal = 0, g_cmdUpdFolder = 0,
@@ -328,13 +329,16 @@ static bool globalFlag(const char *key, bool dflt) {
   return (v && *v) ? v[0] == '1' : dflt;
 }
 
-// The project keys of the file names, one per target (Pro Tools, Nuendo / Cubase, DAWproject).
-static const char *const kNameKeys[3] = {"name_protools", "name_nuendo", "name_dawproject"};
+// The project keys of the file names, one per target (Pro Tools, Others, DAWproject, DaVinci Resolve).
+static const char *const kNameKeys[aafugo::kTargetCount] = {"name_protools", "name_nuendo", "name_dawproject",
+                                                            "name_resolve"};
 
-// The default file name for a target: "<project>_ProTools", or "<project>_Nuendo-Cubase" for
-// the Nuendo / Cubase AAF and the DAWproject.
+// The default file name for a target: "<project>_ProTools", "<project>_Resolve", or "<project>_Nuendo-Cubase" for
+// the general AAF and the DAWproject.
 static std::string defaultName(const std::string &projName, int target) {
-  return projName + (target == aafugo::kTargetProTools ? "_ProTools" : "_Nuendo-Cubase");
+  return projName + (target == aafugo::kTargetProTools  ? "_ProTools"
+                     : target == aafugo::kTargetResolve ? "_Resolve"
+                                                        : "_Nuendo-Cubase");
 }
 
 // Picks the look of the AAFUGO windows: System (REAPER's theme colors), Dark or Light, as chosen
@@ -442,7 +446,7 @@ static bool askChoices(aafugo::ExportTarget target, const std::string &projFile,
   std::string defFolder = (proj.parent_path() / "AAFUGO export").u8string();
   std::string f = projState("folder");
   c->folder = f.empty() ? defFolder : f;
-  for (int t = 0; t < 3; t++) {
+  for (int t = 0; t < aafugo::kTargetCount; t++) {
     std::string n = projState(kNameKeys[t]);
     c->names[t] = n.empty() ? defaultName(projName, t) : n;
   }
@@ -486,7 +490,7 @@ static bool askChoices(aafugo::ExportTarget target, const std::string &projFile,
   if (c->isAaf()) SetExtState("AAFUGO", "guide", c->guide ? "1" : "0", true);
   if (c->isAaf() && !c->folderLevels.empty()) SetExtState("AAFUGO", "foldFolders", c->foldFolders ? "1" : "0", true);
   SetProjExtState(nullptr, "AAFUGO", "folder", c->folder == defFolder ? "" : c->folder.c_str());
-  for (int t = 0; t < 3; t++)
+  for (int t = 0; t < aafugo::kTargetCount; t++)
     SetProjExtState(nullptr, "AAFUGO", kNameKeys[t],
                     c->names[t] == defaultName(projName, t) ? "" : c->names[t].c_str());
   return true;
@@ -638,6 +642,7 @@ static void exportSteps(aafugo::ExportTarget target) {
   } else {
     aafugo::AafOptions o;
     if (target == aafugo::kTargetProTools) o.nameLimit = 31;
+    o.trackLevelOnClips = target == aafugo::kTargetResolve;  // Fairlight ignores track levels in an AAF
     o.tmpDir = dir.u8string();
     o.linked = choice.linked;
     o.foldFolders = choice.foldFolders;
@@ -855,6 +860,10 @@ static void updateChooseFolder() {
 static bool onAction(KbdSectionInfo *, int command, int, int, int, HWND) {
   if (command && command == g_cmdExportPT) {
     exportSession(aafugo::kTargetProTools);
+    return true;
+  }
+  if (command && command == g_cmdExportDV) {
+    exportSession(aafugo::kTargetResolve);
     return true;
   }
   if (command && command == g_cmdExportDP) {
@@ -1086,7 +1095,8 @@ static void menuHook(const char *menuId, void *menu, int flag) {
     g_dmMenu = findOrAddSubmenu(ext, "dmajorsound");
     g_aafMenu = findOrAddSubmenu(g_dmMenu, "AAFUGO");
     if (g_cmdExportPT) addItem(g_aafMenu, g_cmdExportPT, "Export AAF for Pro Tools...");
-    if (g_cmdExport) addItem(g_aafMenu, g_cmdExport, "Export AAF for Others (Nuendo/Cubase, DaVinci, Logic etc.)...");
+    if (g_cmdExportDV) addItem(g_aafMenu, g_cmdExportDV, "Export AAF for DaVinci Resolve...");
+    if (g_cmdExport) addItem(g_aafMenu, g_cmdExport, "Export AAF for Others (Nuendo/Cubase, Logic etc.)...");
     if (g_cmdExportDP) addItem(g_aafMenu, g_cmdExportDP, "Export DAWproject...");
     addSep(g_aafMenu);
     if (g_cmdSort) addItem(g_aafMenu, g_cmdSort, "Sort non-audio items onto their own tracks");
@@ -1121,18 +1131,21 @@ extern "C" REAPER_PLUGIN_DLL_EXPORT int REAPER_PLUGIN_ENTRYPOINT(REAPER_PLUGIN_H
 
   // The log lives in REAPER's resource folder, in "AAFUGO" (see log.h).
   aafugo::logInit((std::filesystem::u8path(GetResourcePath()) / "AAFUGO").u8string());
-  // The 0.1 id stays (it keeps shortcuts): it is now the general AAF for Nuendo, Cubase, Resolve and Logic.
+  // The 0.1 id stays (it keeps shortcuts): it is now the general AAF for Nuendo, Cubase, Logic and others.
 
   // Register the actions. The string ids are what REAPER stores for shortcuts and toolbars,
   // so they must never change; the second text is the name in the action list.
-  static custom_action_register_t exp = {
-      0, "DMAJORSOUND_AAFUGO_EXPORT", "AAFUGO: Export AAF for Others (Nuendo/Cubase, DaVinci, Logic etc.)...", nullptr};
+  static custom_action_register_t exp = {0, "DMAJORSOUND_AAFUGO_EXPORT",
+                                         "AAFUGO: Export AAF for Others (Nuendo/Cubase, Logic etc.)...", nullptr};
   static custom_action_register_t expPT = {0, "DMAJORSOUND_AAFUGO_EXPORT_PROTOOLS",
                                            "AAFUGO: Export AAF for Pro Tools...", nullptr};
   static custom_action_register_t expDP = {0, "DMAJORSOUND_AAFUGO_EXPORT_DAWPROJECT", "AAFUGO: Export DAWproject...",
                                            nullptr};
   g_cmdExportPT = plugin_register("custom_action", &expPT);
   g_cmdExportDP = plugin_register("custom_action", &expDP);
+  static custom_action_register_t expDV = {0, "DMAJORSOUND_AAFUGO_EXPORT_RESOLVE",
+                                           "AAFUGO: Export AAF for DaVinci Resolve...", nullptr};
+  g_cmdExportDV = plugin_register("custom_action", &expDV);
   static custom_action_register_t srt = {0, "DMAJORSOUND_AAFUGO_SORT",
                                          "AAFUGO: Sort non-audio items onto their own tracks", nullptr};
   g_cmdExport = plugin_register("custom_action", &exp);

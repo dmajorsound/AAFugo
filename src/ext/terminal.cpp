@@ -43,7 +43,7 @@ const COLORREF kBoard = RGB(0x16, 0x17, 0x1A), kBoardEdge = RGB(0x2C, 0x2E, 0x34
 // Every position below is in layout pixels of the 880 x 664 design.
 const double kL = 24, kR = 856;
 const double kBoardT = 118, kBoardB = 338;  // the departures board
-const double kRowT = 186, kRowH = 48;       // its flights
+const double kRowT = 186, kRowH = 37;       // its flights (four rows)
 const double kInfoT = 356, kInfoB = 566;    // the facts and the announcements under it
 const double kNotesL = 460, kNoteH = 29;    // the announcements on the right
 const double kActT = 586, kActB = 618;      // the row with Cancel and Check in
@@ -65,11 +65,14 @@ struct Flight {
   int target;
   const char *number, *dest, *format, *tip;
 };
-const Flight kFlights[3] = {
+const Flight kFlights[kTargetCount] = {
     {kTargetProTools, "AFG 031", "PRO TOOLS", "AAF",
      "An AAF for Pro Tools: clip gain, fades, crossfades, volume and pan. Track names up to 31 characters."},
+    {kTargetResolve, "AFG 022", "DAVINCI RESOLVE", "AAF",
+     "An AAF for DaVinci Resolve (Fairlight): track volume and its automation ride on the clips, because Fairlight "
+     "ignores track levels. Pan is set by hand there."},
     {kTargetNuendo, "AFG 048", "OTHERS", "AAF",
-     "The general AAF for others (Nuendo/Cubase, DaVinci, Logic etc.): clip gain, fades, crossfades, volume and pan. "
+     "The general AAF for others (Nuendo/Cubase, Logic etc.): clip gain, fades, crossfades, volume and pan. "
      "Stereo travels as .L / .R."},
     {kTargetDawProject, "AFG 014", "NUENDO / CUBASE", "DAWPROJECT",
      "A DAWproject for Nuendo and Cubase 14 or later (also Studio One and Bitwig): tracks, plug-ins, automation."},
@@ -149,7 +152,7 @@ class TerminalWindow : public Window {
 
     // The flights. The one picked is boarding.
     std::string now = clockText();
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < kTargetCount; i++) {
       const Flight &f = kFlights[i];
       double tp = kRowT + i * kRowH, bt = tp + kRowH - 2, mid = (tp + bt) / 2;
       bool on = t.target == f.target;
@@ -245,9 +248,10 @@ class TerminalWindow : public Window {
     button(g, kR - pw - 10 - cw, kActT, kR - pw - 10, kActB, "Cancel", H_CANCEL, "Closes the terminal (Esc).", false);
     double hr = kR - pw - 26 - cw;
     bool hint = !tip.empty();
-    std::string dest = t.target == kTargetProTools ? "Pro Tools (AAF)"
-                       : t.target == kTargetNuendo ? "Others: Nuendo/Cubase, DaVinci, Logic (AAF)"
-                                                   : "Nuendo / Cubase (DAWproject)";
+    std::string dest = t.target == kTargetProTools  ? "Pro Tools (AAF)"
+                       : t.target == kTargetResolve ? "DaVinci Resolve (AAF)"
+                       : t.target == kTargetNuendo  ? "Others: Nuendo/Cubase, Logic etc. (AAF)"
+                                                    : "Nuendo / Cubase (DAWproject)";
     std::vector<std::string> lines =
         fitLines(g, fSmall, hint ? tip : "Boarding for " + dest + ". Check in to choose the tracks and the options.",
                  hr - kL, 2);

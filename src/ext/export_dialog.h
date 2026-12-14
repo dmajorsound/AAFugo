@@ -30,7 +30,10 @@
 namespace aafugo {
 
 // What the export is for. The numbers are kept in REAPER's settings, so they must not change.
-enum ExportTarget { kTargetProTools = 0, kTargetNuendo = 1, kTargetDawProject = 2 };
+// kTargetNuendo is the general AAF ("Others": Nuendo, Cubase, Logic and more). DaVinci Resolve gets an AAF of its own,
+// with the track level written into the clips, because Fairlight ignores track levels in an AAF.
+enum ExportTarget { kTargetProTools = 0, kTargetNuendo = 1, kTargetDawProject = 2, kTargetResolve = 3 };
+const int kTargetCount = 4;
 
 // One line of the track list.
 struct ExportTrack {
@@ -44,13 +47,13 @@ struct ExportTrack {
 
 struct ExportChoice {
   // Filled in by the caller, shown in the window.
-  std::string sessionLine;   // "SpottingDemo.RPP · 48 kHz · 30 fps · 00:00:00:00"
-  std::string nonAudioLine;  // "1 video item stays in REAPER." or empty
-  bool hasVideo = false;     // the session has a video item
-  std::string videoInfo;     // its file name and size, shown under the video choice
-  int renderItems = 0;       // items with take FX, pitch, playrate or stretch markers
-  std::string folderLevels;  // folders whose level is not 0 dB: "DX Stem -24 dB" (see folderLevelsText)
-  std::string names[3];      // the file name for each target (the last one used, else the default)
+  std::string sessionLine;          // "SpottingDemo.RPP · 48 kHz · 30 fps · 00:00:00:00"
+  std::string nonAudioLine;         // "1 video item stays in REAPER." or empty
+  bool hasVideo = false;            // the session has a video item
+  std::string videoInfo;            // its file name and size, shown under the video choice
+  int renderItems = 0;              // items with take FX, pitch, playrate or stretch markers
+  std::string folderLevels;         // folders whose level is not 0 dB: "DX Stem -24 dB" (see folderLevelsText)
+  std::string names[kTargetCount];  // the file name for each target (the last one used, else the default)
 
   // The choices: filled in with the defaults (or the last choices), changed by the user.
   int target = kTargetProTools;
