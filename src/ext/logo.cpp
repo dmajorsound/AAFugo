@@ -44,8 +44,8 @@ int drawDmajorLogo(HDC dc, int right, int midY, int markH, COLORREF markColor, C
   double markW = markH * kMarkW;
   double leftD = right - markW, topD = midY - markH / 2.0;
   for (int i = 0; i < np; i++) {
-    xy[2 * i] = leftD + kMark[i].x * markH;
-    xy[2 * i + 1] = topD + kMark[i].y * markH;
+    xy[2 * i] = leftD + (double)kMark[i].x * markH;
+    xy[2 * i + 1] = topD + (double)kMark[i].y * markH;
   }
   uiPolyFill(dc, xy, np, markColor);
   int left = (int)std::lround(leftD);
