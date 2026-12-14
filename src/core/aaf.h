@@ -19,6 +19,10 @@ struct AafOptions {
   // An AAF has no folders: when on, each folder's level (fader, or an envelope that never moves) is
   // multiplied into the tracks inside it, so they sound as in REAPER. Off: the tracks keep their own level.
   bool foldFolders = false;
+  // DaVinci Resolve (Fairlight) ignores track level and its automation in an AAF, but reads clip gain. When on,
+  // the track's level (fader or volume automation, times the folder level when folded) is written into every clip
+  // as clip gain, following the automation point by point; the track itself then stays at 0 dB.
+  bool trackLevelOnClips = false;
   std::string tmpDir;  // where split channels are staged (default: next to the AAF)
   // Linked media instead of embedded: every channel becomes a mono Broadcast WAV of its own in
   // mediaDir, and the AAF only points at those files (small AAF, media travels in a folder).
