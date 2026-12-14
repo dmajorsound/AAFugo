@@ -518,7 +518,22 @@ std::string Window::updateText(std::string *hint) {
 void Window::paintFooter(const Gfx &g) {
   const double t = footerTop(), b = H, mid = (t + b) / 2;
   g.fill(0, t, W, t + 1, kLine);
-  g.text(fTiny, kMute, "V " AAFUGO_VERSION_STRING " \xc2\xb7 developed with AI assistance", 24, t, W / 2, b, DT_LEFT);
+  const std::string ver = "V " AAFUGO_VERSION_STRING " \xc2\xb7 developed with AI assistance";
+  g.text(fTiny, kMute, ver, 24, t, W / 2, b, DT_LEFT);
+
+  // Errors in AAFUGO's log: a blinking red dot next to the version, and a click saves or sends the log.
+  if (logErrors > 0) {
+    double x = 24 + g.width(fTiny, ver) + 18;
+    std::string note = fmt("%d error%s \xc2\xb7 Log", logErrors, logErrors == 1 ? "" : "s");
+    const COLORREF dot = RGB(0xF0, 0x6E, 0x6E);
+    if (blinkOn)
+      g.disc(x + 3.5, mid, 3.5, dot);
+    else
+      g.rbox(x, mid - 3.5, x + 7, mid + 3.5, 3.5, dot, kFace);
+    g.text(fTiny, kRed, note, x + 13, t, x + 13 + g.width(fTiny, note) + 4, b, DT_LEFT);
+    addHit(g, x - 4, t + 4, x + 17 + g.width(fTiny, note), b - 4, H_LOG, 0,
+           "AAFUGO ran into a problem. Click to save the log as a file or to send it to support@dmajorsound.com.");
+  }
   int left = drawDmajorLogo(g.dc, g.X(W - 24), g.Y(mid), g.S(13), kMute, kMute, fTiny);
   double right = (left - g.ox) / g.s - 14;
   if (updTag.empty()) return;
@@ -920,6 +935,7 @@ void Window::paintTest(HDC dc, const std::string &state, void (*clear)()) {
   layoutZoom();
   if (state.find("menu") != std::string::npos) lookMenu = true;
   if (state.find("update") != std::string::npos) updTag = "v0.3.1";
+  if (state.find("log") != std::string::npos) logErrors = 2;
   paint(dc);  // once to know where everything is
   size_t hp = state.find("hover:");
   if (hp != std::string::npos) {

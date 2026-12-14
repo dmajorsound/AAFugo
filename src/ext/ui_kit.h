@@ -42,7 +42,7 @@ inline COLORREF rgbToRef(uint32_t c) {
 const COLORREF kTile = RGB(0x20, 0x21, 0x25), kTileEdge = RGB(0x3A, 0x3B, 0x41), kWhite = RGB(0xFF, 0xFF, 0xFF);
 
 // What the shared parts of a window do when clicked. A window's own ids start at 1 and stay below these.
-enum CommonHit { H_NONE = 0, H_LOOK = 900, H_LOOK_PICK, H_LOOK_BG, H_UPDATE };
+enum CommonHit { H_NONE = 0, H_LOOK = 900, H_LOOK_PICK, H_LOOK_BG, H_UPDATE, H_LOG };
 
 // A clickable area in device pixels, with what it does, its index and the hint shown while the mouse is over it.
 struct Hit {
@@ -157,6 +157,7 @@ class Window {
   std::string tip;  // the hint for what the mouse is over
   bool lookMenu = false;
   std::string updTag, updUrl;  // a newer AAFUGO on GitHub
+  int logErrors = 0;           // errors written to AAFUGO's log since REAPER started
   bool blinkOn = true;
   int updPolls = 0;
   DWORD menuTick = 0;  // when the update note's menu closed (its right-click must not open it again)
