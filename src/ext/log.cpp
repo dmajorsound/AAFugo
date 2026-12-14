@@ -31,7 +31,7 @@ namespace {
 
 // The log file, the crash marker next to it, and the errors counted since REAPER started.
 fs::path g_log, g_marker;
-int g_errors = 0;
+int g_errors = 0, g_serious = 0;
 
 // A log longer than this is cut down to its last part at the start, so it never grows without end.
 const std::uintmax_t kMaxLog = 512 * 1024, kKeepLog = 256 * 1024;
@@ -129,11 +129,11 @@ void logInit(const std::string &folder) {
   g_log = dir / "aafugo.log";
   g_marker = dir / "aafugo.running";
   trim();
-  write("INFO ", std::string("AAFUGO ") + AAFUGO_VERSION_STRING + " started on " + systemName() + ".");
+  write("INFO  ", std::string("AAFUGO ") + AAFUGO_VERSION_STRING + " started on " + systemName() + ".");
 
   // A marker left from last time: REAPER did not quit normally while AAFUGO was loaded.
   if (fs::exists(g_marker, ec))
-    logError("The last REAPER session did not end normally (REAPER crashed or was force-quit).");
+    logError("The last REAPER session did not end normally (REAPER crashed or was force-quit).", true);
   std::ofstream(g_marker, std::ios::binary | std::ios::trunc) << now(true) << "\n";
 }
 
@@ -141,20 +141,25 @@ void logInit(const std::string &folder) {
 void logShutdown() {
   std::error_code ec;
   if (!g_marker.empty()) fs::remove(g_marker, ec);
-  write("INFO ", "REAPER quit normally.");
+  write("INFO  ", "REAPER quit normally.");
 }
 
 void logInfo(const std::string &text) {
-  write("INFO ", text);
+  write("INFO  ", text);
 }
 
-void logError(const std::string &text) {
+void logError(const std::string &text, bool serious) {
   g_errors++;
-  write("ERROR", text);
+  if (serious) g_serious++;
+  write(serious ? "SEVERE" : "ERROR ", text);
 }
 
 int logErrorCount() {
   return g_errors;
+}
+
+int logSeriousCount() {
+  return g_serious;
 }
 
 std::string logPath() {
@@ -162,7 +167,7 @@ std::string logPath() {
 }
 
 void logAcknowledge() {
-  g_errors = 0;
+  g_errors = g_serious = 0;
 }
 
 // Copies the log into a folder of the user's choice (see log.h).

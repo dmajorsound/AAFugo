@@ -24,5 +24,6 @@ for look in light dark; do
 done
 "$out/render_export_window" "$1" "$out/export-light-protools.svg" light "pt hover:5"
 "$out/render_export_window" "$1" "$out/export-dark-menu.svg" dark "menu update linked"
-"$out/render_export_window" "$1" "$out/terminal-light-log.svg" light "pt log update hover:904" terminal
+"$out/render_export_window" "$1" "$out/terminal-light-log.svg" light "pt log" terminal
+"$out/render_export_window" "$1" "$out/terminal-light-log-serious.svg" light "pt log serious update" terminal
 echo "Pictures in $out"

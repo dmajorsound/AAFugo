@@ -522,18 +522,24 @@ void Window::paintFooter(const Gfx &g) {
   const std::string ver = "V " AAFUGO_VERSION_STRING " \xc2\xb7 developed with AI assistance";
   g.text(fTiny, kMute, ver, 24, t, W / 2, b, DT_LEFT);
 
-  // Errors in AAFUGO's log: a blinking red dot next to the version, and a click saves or sends the log.
+  // Errors in AAFUGO's log, next to the version: red with a blinking dot when one is serious, else quiet grey text
+  // that does not distract. A click saves or sends the log.
   if (logErrors > 0) {
     double x = 24 + g.width(fTiny, ver) + 18;
     std::string note = fmt("%d error%s \xc2\xb7 Log", logErrors, logErrors == 1 ? "" : "s");
     const COLORREF dot = RGB(0xF0, 0x6E, 0x6E);
-    if (blinkOn)
+    if (!logSerious)
+      x -= 13;  // no dot
+    else if (blinkOn)
       g.disc(x + 3.5, mid, 3.5, dot);
     else
       g.rbox(x, mid - 3.5, x + 7, mid + 3.5, 3.5, dot, kFace);
-    g.text(fTiny, kRed, note, x + 13, t, x + 13 + g.width(fTiny, note) + 4, b, DT_LEFT);
+    g.text(fTiny, logSerious ? kRed : kMute, note, x + 13, t, x + 13 + g.width(fTiny, note) + 4, b, DT_LEFT);
     addHit(g, x - 4, t + 4, x + 17 + g.width(fTiny, note), b - 4, H_LOG, 0,
-           "AAFUGO ran into a problem. Click to save the log as a file or to send it to support@dmajorsound.com.");
+           logSerious ? "AAFUGO ran into a serious problem. Click to save the log as a file or to send it to "
+                        "support@dmajorsound.com."
+                      : "Something did not work (see the log). Click to save the log or to send it to "
+                        "support@dmajorsound.com.");
   }
   int left = drawDmajorLogo(g.dc, g.X(W - 24), g.Y(mid), g.S(13), kMute, kMute, fTiny);
   double right = (left - g.ox) / g.s - 14;
@@ -697,7 +703,7 @@ void Window::logMenu(POINT screen) {
     revealInFileBrowser(logPath());
   if (cmd == 1 || cmd == 2) {
     logAcknowledge();
-    logErrors = 0;
+    logErrors = logSerious = 0;
   }
 }
 
@@ -805,8 +811,9 @@ INT_PTR Window::handle(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
       onInit();
       layoutZoom();
       SetTimer(hwnd, kUpdTimer, 1000, NULL);  // is there a newer AAFUGO?
-      logErrors = logErrorCount();            // errors in the log blink in the footer
-      if (logErrors) SetTimer(hwnd, kBlinkTimer, 700, NULL);
+      logErrors = logErrorCount();            // errors in the log show in the footer,
+      logSerious = logSeriousCount();         // and blink only when one is serious
+      if (logSerious) SetTimer(hwnd, kBlinkTimer, 700, NULL);
       return 0;  // the focus is set by the window
     }
 
@@ -827,7 +834,7 @@ INT_PTR Window::handle(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
       } else if (wp == kDlTimer) {
         if (updateDownloadState(nullptr, nullptr, nullptr) != 1) {  // there, or failed: no more polling or blinking
           KillTimer(hwnd, kDlTimer);
-          if (!logErrors) KillTimer(hwnd, kBlinkTimer);  // the log note keeps blinking
+          if (!logSerious) KillTimer(hwnd, kBlinkTimer);  // a serious log note keeps blinking
           blinkOn = true;
         }
         redraw();
@@ -982,6 +989,7 @@ void Window::paintTest(HDC dc, const std::string &state, void (*clear)()) {
   if (state.find("menu") != std::string::npos) lookMenu = true;
   if (state.find("update") != std::string::npos) updTag = "v0.3.1";
   if (state.find("log") != std::string::npos) logErrors = 2;
+  if (state.find("serious") != std::string::npos) logSerious = 1;
   paint(dc);  // once to know where everything is
   size_t hp = state.find("hover:");
   if (hp != std::string::npos) {

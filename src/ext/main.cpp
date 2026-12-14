@@ -140,8 +140,9 @@ static void openManualPage(const char *url) {
 
 // Tells the user that something went wrong and writes it to AAFUGO's log, so the footer of the
 // next AAFUGO window shows it and it can be sent to support.
-static void fail(const std::string &msg) {
-  aafugo::logError(msg);
+// `serious` marks what should not happen at all; it makes the note blink.
+static void fail(const std::string &msg, bool serious = false) {
+  aafugo::logError(msg, serious);
   ShowMessageBox(msg.c_str(), kTitle, 0);
 }
 
@@ -617,7 +618,7 @@ static void exportSteps(aafugo::ExportTarget target) {
   if (target == aafugo::kTargetDawProject) {
     aafugo::ExportSummary r = aafugo::writeDawProject(s, out.u8string());
     if (!r.error.empty()) {
-      fail("Export failed: " + r.error);
+      fail("Export failed: " + r.error, true);
       return;
     }
     pass.onBoard = {
@@ -652,7 +653,7 @@ static void exportSteps(aafugo::ExportTarget target) {
     // Write the AAF, then note what went out.
     aafugo::AafSummary r = aafugo::writeAaf(s, out.u8string(), o);
     if (!r.ok) {
-      fail("Export failed: " + r.error);
+      fail("Export failed: " + r.error, true);
       return;
     }
     pass.onBoard = {{r.tracks, "tracks"},
@@ -698,9 +699,9 @@ static void exportSession(aafugo::ExportTarget target) {
   try {
     exportSteps(target);
   } catch (std::exception &e) {
-    fail(std::string("AAFUGO ran into an unexpected error: ") + e.what());
+    fail(std::string("AAFUGO ran into an unexpected error: ") + e.what(), true);
   } catch (...) {
-    fail("AAFUGO ran into an unexpected error.");
+    fail("AAFUGO ran into an unexpected error.", true);
   }
 }
 

@@ -156,8 +156,8 @@ class Window {
   int hoverId = H_NONE, hoverIdx = -1;
   std::string tip;  // the hint for what the mouse is over
   bool lookMenu = false;
-  std::string updTag, updUrl;  // a newer AAFUGO on GitHub
-  int logErrors = 0;           // errors written to AAFUGO's log since REAPER started
+  std::string updTag, updUrl;         // a newer AAFUGO on GitHub
+  int logErrors = 0, logSerious = 0;  // errors in AAFUGO's log since REAPER started, and the serious ones
   bool blinkOn = true;
   int updPolls = 0;
   DWORD menuTick = 0;  // when the update note's menu closed (its right-click must not open it again)

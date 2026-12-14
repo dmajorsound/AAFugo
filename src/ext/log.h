@@ -2,8 +2,13 @@
 // Copyright (C) 2026 dmajorsound. Licensed under the GNU GPL v2 or later.
 //
 // AAFUGO's log: a small text file in REAPER's resource folder ("AAFUGO/aafugo.log") that notes each export and every
-// error. When errors were written since REAPER started, the AAFUGO windows show a blinking red note in the footer;
-// a click saves the log as a file or opens a mail to support@dmajorsound.com.
+// error. When errors were written since REAPER started, the AAFUGO windows show a note in the footer; a click saves
+// the log as a file or opens a mail to support@dmajorsound.com.
+//
+// There are two kinds of errors. A serious one (REAPER crashed last time, an unexpected error inside AAFUGO, an
+// export that could not be written) makes the note red and blinking. An ordinary one (a guide mix that could not be
+// rendered, a folder that could not be created, a project that could not be read) only shows a quiet grey note, so
+// it does not distract while working.
 //
 // A crash of REAPER can't be written down while it happens. Instead AAFUGO leaves a marker file while REAPER runs and
 // removes it when REAPER quits normally; a marker found at the next start means the last session ended in a crash,
@@ -23,12 +28,14 @@ void logInit(const std::string &folder);
 // Removes the crash marker; called when REAPER unloads the extension (a normal quit).
 void logShutdown();
 
-// Writes a line to the log. An error also counts for the footer note.
+// Writes a line to the log. An error also counts for the footer note; a serious one makes it blink.
 void logInfo(const std::string &text);
-void logError(const std::string &text);
+void logError(const std::string &text, bool serious = false);
 
-// The errors written since REAPER started (the crash of the last session included), and the log file's path.
+// The errors written since REAPER started (the crash of the last session included), how many of them are serious,
+// and the log file's path.
 int logErrorCount();
+int logSeriousCount();
 std::string logPath();
 
 // Called once the user saved or sent the log: the footer note goes away until the next error.
