@@ -1,9 +1,9 @@
 #pragma once
-// AAF export (Pro Tools, Nuendo/Cubase, Resolve). Port of the Python prototype's aaf_writer.py:
-// embedded or linked PCM (mono per channel; stereo tracks as mono pairs NAME.L / NAME.R, as Nuendo writes
-// them too), fades and crossfades as "Mono Audio Dissolve" transitions, clip gain, track level and
-// pan (constant or automated), the REAPER item channel modes, BWF timecode on a tape mob, plugin
-// lists as comments. The dictionary and object model come from a fixed template (aaf_template.inc).
+// AAF export (Pro Tools, and the general AAF for Nuendo/Cubase, Resolve and Logic). Port of the Python prototype's
+// aaf_writer.py: embedded or linked PCM (mono per channel; stereo tracks as mono pairs NAME.L / NAME.R, as Nuendo
+// writes them too), fades and crossfades as "Mono Audio Dissolve" transitions, clip gain, track level and pan (constant
+// or automated), the REAPER item channel modes, BWF timecode on a tape mob, plugin lists as comments. The dictionary
+// and object model come from a fixed template (aaf_template.inc).
 
 #include <string>
 
@@ -16,7 +16,14 @@ struct AafOptions {
   bool fades = true;     // fades and crossfades
   bool gains = true;     // clip gain
   bool comments = true;  // plugin lists as AAF comments
-  std::string tmpDir;    // where split channels are staged (default: next to the AAF)
+  // An AAF has no folders: when on, each folder's level (fader, or an envelope that never moves) is
+  // multiplied into the tracks inside it, so they sound as in REAPER. Off: the tracks keep their own level.
+  bool foldFolders = false;
+  // DaVinci Resolve (Fairlight) ignores track level and its automation in an AAF, but reads clip gain. When on,
+  // the track's level (fader or volume automation, times the folder level when folded) is written into every clip
+  // as clip gain, following the automation point by point; the track itself then stays at 0 dB.
+  bool trackLevelOnClips = false;
+  std::string tmpDir;  // where split channels are staged (default: next to the AAF)
   // Linked media instead of embedded: every channel becomes a mono Broadcast WAV of its own in
   // mediaDir, and the AAF only points at those files (small AAF, media travels in a folder).
   bool linked = false;

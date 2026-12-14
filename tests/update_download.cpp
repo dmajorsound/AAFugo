@@ -1,4 +1,4 @@
-// AAFUGO - session export for REAPER
+// AAFugo - session export for REAPER
 // Copyright (C) 2026 dmajorsound. Licensed under the GNU GPL v2 or later.
 //
 // Run by the GitHub build on macOS and Windows: downloads a released installer the way the update note in
@@ -45,7 +45,7 @@ int main(int argc, char **argv) {
     fclose(f);
   }
   printf("downloaded %s (%ld bytes)\n", path.c_str(), size);
-  // an installer, not an error page. AAFUGO's installers are small (the 0.1.0 .dmg is ~410 KB),
+  // an installer, not an error page. AAFugo's installers are small (the 0.1.0 .dmg is ~410 KB),
   // so the floor is 200 KB unless a third argument sets it; GitHub's error pages are a few KB.
   long long floorBytes = argc > 3 ? std::atoll(argv[3]) : 200000;
   return size > floorBytes ? 0 : 1;

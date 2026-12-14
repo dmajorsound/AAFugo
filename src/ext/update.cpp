@@ -1,4 +1,4 @@
-// AAFUGO - session export for REAPER
+// AAFugo - session export for REAPER
 // Copyright (C) 2026 dmajorsound. Licensed under the GNU GPL v2 or later.
 
 #include "update.h"
@@ -66,7 +66,7 @@ static const char *kAssetBase = "https://github.com/dmajorsound/AAFugo/releases/
 // nothing where neither exists). The check never blocks REAPER: it runs on its own thread.
 static bool fetch(const Source &src, std::string *out) {
   bool ok = false;
-  HINTERNET s = WinHttpOpen(L"AAFUGO/" AAFUGO_VERSION_STRING, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
+  HINTERNET s = WinHttpOpen(L"AAFugo/" AAFUGO_VERSION_STRING, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
                             WINHTTP_NO_PROXY_BYPASS, 0);
   if (!s) return false;
   WinHttpSetTimeouts(s, 4000, 4000, 4000, 6000);
@@ -118,7 +118,7 @@ static bool fetch(const Source &src, std::string *out) {
   struct curl_slist *hdr = curl_slist_append(NULL, "Accept: application/vnd.github+json");
   curl_easy_setopt(c, CURLOPT_URL, url.c_str());
   curl_easy_setopt(c, CURLOPT_HTTPHEADER, hdr);
-  curl_easy_setopt(c, CURLOPT_USERAGENT, "AAFUGO/" AAFUGO_VERSION_STRING);
+  curl_easy_setopt(c, CURLOPT_USERAGENT, "AAFugo/" AAFUGO_VERSION_STRING);
   curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 4L);
   curl_easy_setopt(c, CURLOPT_TIMEOUT, 8L);
   curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
@@ -327,7 +327,7 @@ static bool download(const std::string &url, FILE *f, std::string *err) {
     return false;
   }
   bool ok = false;
-  HINTERNET s = WinHttpOpen(L"AAFUGO/" AAFUGO_VERSION_STRING, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
+  HINTERNET s = WinHttpOpen(L"AAFugo/" AAFUGO_VERSION_STRING, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
                             WINHTTP_NO_PROXY_BYPASS, 0);
   if (!s) {
     *err = "no connection";
@@ -416,7 +416,7 @@ static bool download(const std::string &url, FILE *f, std::string *err) {
     return false;
   }
   curl_easy_setopt(c, CURLOPT_URL, url.c_str());
-  curl_easy_setopt(c, CURLOPT_USERAGENT, "AAFUGO/" AAFUGO_VERSION_STRING);
+  curl_easy_setopt(c, CURLOPT_USERAGENT, "AAFugo/" AAFUGO_VERSION_STRING);
   curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);  // github.com sends the file from its download servers
   curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 10L);
   curl_easy_setopt(c, CURLOPT_LOW_SPEED_LIMIT, 512L);  // stalled for 30 s: give up
@@ -458,7 +458,7 @@ static bool download(const std::string &, FILE *, std::string *err) {
 
 #endif
 
-// Opens the downloaded installer: on the Mac the .dmg is mounted quietly and "Install AAFUGO.pkg"
+// Opens the downloaded installer: on the Mac the .dmg is mounted quietly and "Install AAFugo.pkg"
 // opened (else the .dmg itself), on Windows the setup is started. No shell is involved.
 void openInstaller(const std::string &path) {
   if (path.empty()) return;
@@ -472,7 +472,7 @@ void openInstaller(const std::string &path) {
     run({"/usr/bin/hdiutil", "detach", "-quiet", mnt});
     run({"/bin/mkdir", "-p", mnt});
     if (run({"/usr/bin/hdiutil", "attach", "-nobrowse", "-noautoopen", "-quiet", "-mountpoint", mnt, path}) == 0 &&
-        run({"/usr/bin/open", mnt + "/Install AAFUGO.pkg"}) == 0)
+        run({"/usr/bin/open", mnt + "/Install AAFugo.pkg"}) == 0)
       return;
     run({"/usr/bin/open", path});
   }).detach();

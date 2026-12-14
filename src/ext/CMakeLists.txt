@@ -1,12 +1,15 @@
-# AAFUGO REAPER extension: reaper_aafugo.dll / .dylib / .so
+# AAFugo REAPER extension: reaper_aafugo.dll / .dylib / .so
 
-set(EXT_SRC main.cpp update.cpp export_dialog.cpp)
-set(SWELL ${PROJECT_SOURCE_DIR}/third_party/reaper-sdk/WDL/swell)
-# The export window: Windows compiles its layout from aafugo.rc; Mac and Linux include the same
-# layout as aafugo.rc_mac_dlg (made from aafugo.rc with WDL's swell_resgen.php).
-if(WIN32)
-  list(APPEND EXT_SRC aafugo.rc)
+# The AAFugo windows (terminal, export window, boarding pass) are drawn by hand on a shared base
+# (ui_kit) with the drawing pieces they share with OLAAF: the look's colors (theme), smooth rounded
+# shapes (round), the dmajorsound mark (logo) and the embedded fonts Mulish and Red Hat Mono (fonts,
+# fonts_data on Windows and Mac).
+set(EXT_SRC main.cpp update.cpp log.cpp ui_kit.cpp export_dialog.cpp terminal.cpp boarding_pass.cpp theme.cpp round.cpp
+            logo.cpp fonts.cpp)
+if(WIN32 OR APPLE)
+  list(APPEND EXT_SRC fonts_data.cpp)
 endif()
+set(SWELL ${PROJECT_SOURCE_DIR}/third_party/reaper-sdk/WDL/swell)
 if(APPLE)
   list(APPEND EXT_SRC ${SWELL}/swell-modstub.mm)
   set_source_files_properties(${SWELL}/swell-modstub.mm PROPERTIES COMPILE_FLAGS "-x objective-c++")
@@ -24,7 +27,7 @@ set_target_properties(reaper_aafugo PROPERTIES PREFIX "" CXX_VISIBILITY_PRESET h
 if(NOT WIN32)
   target_compile_definitions(reaper_aafugo PRIVATE SWELL_PROVIDED_BY_APP)
 else()
-  target_link_libraries(reaper_aafugo PRIVATE shell32 ole32 gdi32 winhttp)
+  target_link_libraries(reaper_aafugo PRIVATE shell32 ole32 gdi32 gdiplus winhttp)
 endif()
 
 if(APPLE)
