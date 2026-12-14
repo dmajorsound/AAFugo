@@ -10,10 +10,11 @@
 //   * Export AAF for Nuendo / Cubase...   the same AAF without the name limit
 //   * Export DAWproject...                DAWproject 1.0 (Nuendo/Cubase 14+, Studio One, Bitwig)
 //
-//     All three save the project and open the export window (the target can still be changed
-//     there; tracks, embedded or linked audio, rendering of items with take FX, pitch or
-//     playrate, guide mix, video copy, folder and file name; the last choices are remembered),
-//     then show the Pre-Flight list and write the export. By default it goes into
+//     All three save the project and open the terminal: a departures board with the three
+//     destinations (the target can still be changed there) and the Pre-Flight notes. "Check in"
+//     opens the export window (tracks, embedded or linked audio, rendering of items with take FX,
+//     pitch or playrate, guide mix, video copy, folder and file name; the last choices are
+//     remembered), then the export is written and a boarding pass shows what went out. By default it goes into
 //     "<project folder>/AAFUGO export", as before. The AAF exports can also render a stereo
 //     guide mix over the length of the video and put it on top.
 //
@@ -33,7 +34,9 @@
 #include "../core/dawproject.h"
 #include "../core/aaf.h"
 #include "../core/session.h"
+#include "boarding_pass.h"
 #include "export_dialog.h"
+#include "terminal.h"
 #include "theme.h"
 #include "update.h"
 
@@ -132,18 +135,6 @@ static void openManualPage(const char *url) {
 }
 
 // ---------------------------------------------------------------- export
-
-static std::string preflightText(const aafugo::Session &s) {
-  std::string t = "PRE-FLIGHT  " + s.name + "\n\n";
-  for (auto &f : s.findings) {
-    const char *mark = f.level == "problem"   ? "[!] "
-                       : f.level == "warning" ? "[?] "
-                       : f.level == "ok"      ? "[ok] "
-                                              : "[i] ";
-    t += mark + f.title + (f.detail.empty() ? "" : "\n      " + f.detail) + "\n";
-  }
-  return t;
-}
 
 // items REAPER has to render before they travel: take FX, playrate, pitch, stretch markers
 static bool needsRender(MediaItem *it) {
@@ -364,6 +355,68 @@ static std::string nonAudioLine(const aafugo::Session &s) {
   return t + (s.nonaudio.size() == 1 ? " stays" : " stay") + " in REAPER, not exported.";
 }
 
+// The video line: the file's name and size, or how many files there are. Empty without video.
+static std::string videoInfoText() {
+  std::vector<std::string> videos = videoFiles(nullptr);
+  if (videos.empty()) return "";
+  std::error_code ec;
+  unsigned long long total = 0;
+  for (auto &v : videos) {
+    auto sz = fs::file_size(fs::u8path(v), ec);
+    if (!ec) total += sz;
+  }
+  std::string info =
+      videos.size() == 1 ? fs::u8path(videos[0]).filename().u8string() : std::to_string(videos.size()) + " video files";
+  return info + " \xc2\xb7 " + sizeText(total);
+}
+
+// The session's sample rate and frame rate: "48 kHz · 30 fps".
+static std::string seatText(const aafugo::Session &s) {
+  char b[64];
+  snprintf(b, sizeof b, "%g kHz \xc2\xb7 %g fps", s.sampleRate / 1000.0, std::round(s.fps * 1000) / 1000);
+  return b;
+}
+
+// The line on the right of every window's top bar: "SpottingDemo.RPP · 48 kHz · 30 fps · 00:00:00:00".
+static std::string sessionLine(const std::string &projFile, const aafugo::Session &s) {
+  return fs::u8path(projFile).filename().u8string() + " \xc2\xb7 " + seatText(s) + " \xc2\xb7 " + s.tc(0);
+}
+
+// A length as people read it: "4:03", or "1:12:30" from an hour on.
+static std::string lengthText(double seconds) {
+  long long t = std::llround(std::max(0.0, seconds));
+  char b[32];
+  if (t >= 3600)
+    snprintf(b, sizeof b, "%lld:%02lld:%02lld", t / 3600, t / 60 % 60, t % 60);
+  else
+    snprintf(b, sizeof b, "%lld:%02lld", t / 60, t % 60);
+  return b;
+}
+
+// Shows the terminal: the departures board with the destinations, the session's facts and the
+// Pre-Flight notes. Returns false when the user cancels; `target` gets the destination picked.
+static bool askDestination(aafugo::ExportTarget *target, const std::string &projFile, const aafugo::Session &s) {
+  aafugo::TerminalInfo t;
+  t.target = *target;
+  t.sessionLine = sessionLine(projFile, s);
+  t.passenger = fs::u8path(projFile).stem().u8string();
+  t.gate = s.tc(0);
+  t.seat = seatText(s);
+  int items = 0;
+  for (auto &tr : s.tracks) items += (int)tr.clips.size();
+  t.luggage = std::to_string(s.tracks.size()) + (s.tracks.size() == 1 ? " track" : " tracks") + " \xc2\xb7 " +
+              std::to_string(items) + (items == 1 ? " item" : " items");
+  t.length = lengthText(GetProjectLength(nullptr));
+  std::string video = videoInfoText();
+  t.carryOn = video.empty() ? "No video" : video;
+  for (auto &f : s.findings) t.notes.push_back({f.level, f.title, f.detail});
+  t.saveLook = [](const char *look) { SetExtState("AAFUGO", "look", look, true); };
+  applyLook();
+  if (!aafugo::runTerminal(GetMainHwnd(), t)) return false;
+  *target = (aafugo::ExportTarget)t.target;
+  return true;
+}
+
 // Asks for the export choices in the export window, starting from the remembered ones and the
 // session just read. Returns false when the user cancels. `projFile` is the saved project's file.
 static bool askChoices(aafugo::ExportTarget target, const std::string &projFile, const aafugo::Session &s,
@@ -389,10 +442,7 @@ static bool askChoices(aafugo::ExportTarget target, const std::string &projFile,
   c->saveLook = [](const char *look) { SetExtState("AAFUGO", "look", look, true); };
 
   // The session's facts: its file, sample rate, frame rate and start, and its tracks.
-  char line[600];
-  snprintf(line, sizeof line, "%s \xc2\xb7 %g kHz \xc2\xb7 %g fps \xc2\xb7 %s", proj.filename().u8string().c_str(),
-           s.sampleRate / 1000.0, std::round(s.fps * 1000) / 1000, s.tc(0).c_str());
-  c->sessionLine = line;
+  c->sessionLine = sessionLine(projFile, s);
   c->nonAudioLine = nonAudioLine(s);
   c->renderItems = 0;
   c->tracks.clear();
@@ -409,19 +459,8 @@ static bool askChoices(aafugo::ExportTarget target, const std::string &projFile,
   }
 
   // The video line: the file's name and size, or how many files there are.
-  std::vector<std::string> videos = videoFiles(nullptr);
-  c->hasVideo = !videos.empty();
-  if (c->hasVideo) {
-    std::error_code ec;
-    unsigned long long total = 0;
-    for (auto &v : videos) {
-      auto sz = fs::file_size(fs::u8path(v), ec);
-      if (!ec) total += sz;
-    }
-    c->videoInfo = videos.size() == 1 ? fs::u8path(videos[0]).filename().u8string()
-                                      : std::to_string(videos.size()) + " video files";
-    c->videoInfo += " \xc2\xb7 " + sizeText(total);
-  }
+  c->videoInfo = videoInfoText();
+  c->hasVideo = !c->videoInfo.empty();
 
   applyLook();
   if (!aafugo::runExportDialog(GetMainHwnd(), *c)) return false;
@@ -447,9 +486,9 @@ static void keepChosenTracks(aafugo::Session &s, const aafugo::ExportChoice &c) 
   s.tracks.swap(kept);
 }
 
-// Copies the session's video files into the export folder. Returns one line for the final
-// message: what was copied, or what went wrong.
-static std::string copyVideos(const fs::path &dir, const aafugo::Session &s) {
+// Copies the session's video files into the export folder. Each copied file goes into the
+// boarding pass's baggage, and a note says where the video starts or what could not be copied.
+static void copyVideos(const fs::path &dir, const aafugo::Session &s, aafugo::BoardingInfo *pass) {
   double first = 0;
   std::vector<std::string> videos = videoFiles(&first);
   int copied = 0;
@@ -457,31 +496,41 @@ static std::string copyVideos(const fs::path &dir, const aafugo::Session &s) {
   for (auto &v : videos) {
     std::error_code ec;
     fs::path from = fs::u8path(v), to = dir / from.filename();
-    if (fs::exists(to, ec) && fs::equivalent(from, to, ec)) {  // the video is in that folder already
-      copied++;
+    bool there = fs::exists(to, ec) && fs::equivalent(from, to, ec);  // the video is in that folder already
+    if (!there) fs::copy_file(from, to, fs::copy_options::overwrite_existing, ec);
+    if (!there && ec) {
+      failed += (failed.empty() ? "" : ", ") + from.filename().u8string();
       continue;
     }
-    fs::copy_file(from, to, fs::copy_options::overwrite_existing, ec);
-    if (ec)
-      failed += (failed.empty() ? "" : ", ") + from.filename().u8string();
-    else
-      copied++;
+    copied++;
+    auto size = fs::file_size(to, ec);
+    pass->baggage.push_back({from.filename().u8string(), "Reference video \xc2\xb7 " + sizeText(ec ? 0 : size)});
   }
-  std::string line;
   if (copied)
-    line = "\nVideo copied (" + std::to_string(copied) + (copied == 1 ? " file" : " files") + "), it starts at " +
-           s.tc(first) + ".";
-  if (!failed.empty()) line += "\nCould not copy the video: " + failed + ".";
-  return line;
+    pass->notes.push_back(std::string(copied == 1 ? "Video copied along" : "Videos copied along") + ", it starts at " +
+                          s.tc(first) + ".");
+  if (!failed.empty()) pass->notes.push_back("Could not copy the video: " + failed + ".");
+}
+
+// The size of a file, or of all files in a folder, as people say it.
+static std::string sizeOf(const fs::path &p) {
+  std::error_code ec;
+  unsigned long long total = 0;
+  if (fs::is_directory(p, ec)) {
+    for (auto &e : fs::directory_iterator(p, ec))
+      if (e.is_regular_file(ec)) total += e.file_size(ec);
+  } else
+    total = fs::file_size(p, ec);
+  return sizeText(ec ? 0 : total);
 }
 
 // The export, from the menu:
 //   1. save the project and read it, then ask where the export goes and how (the export window)
-//   2. show the Pre-Flight list
+//   2. show the terminal (destination and Pre-Flight notes), then the export window
 //   3. render the items with take FX, pitch or playrate into a copy of the project (when chosen;
 //      the session itself stays as it was)
 //   4. for AAF: render the stereo guide mix over the video's range (when chosen)
-//   5. copy the video along (when chosen), write the file and show what went out
+//   5. copy the video along (when chosen), write the file and show what went out on the boarding pass
 static void exportSession(aafugo::ExportTarget target) {
   // Step 1: the project must have a file. We save it, so the .rpp on disk matches what the user
   // sees, and read it with the core parser. The export window shows what was read. The project
@@ -500,14 +549,12 @@ static void exportSession(aafugo::ExportTarget target) {
     ShowMessageBox(e.what(), kTitle, 0);
     return;
   }
+  if (!askDestination(&target, fn, s)) return;
   aafugo::ExportChoice choice;
   if (!askChoices(target, fn, s, &choice)) return;
   Main_OnCommand(40026, 0);  // File: Save project (with the remembered choices)
   target = (aafugo::ExportTarget)choice.target;
   keepChosenTracks(s, choice);
-  const char *formatLabel = target == aafugo::kTargetProTools ? "AAF for Pro Tools"
-                            : target == aafugo::kTargetNuendo ? "AAF for Nuendo / Cubase"
-                                                              : "DAWproject";
 
   // The export's folder and file. An existing file is only replaced when the user says so.
   fs::path dir = fs::u8path(choice.folder);
@@ -517,10 +564,6 @@ static void exportSession(aafugo::ExportTarget target) {
     std::string q = out.filename().u8string() + " is already in that folder.\nReplace it?";
     if (ShowMessageBox(q.c_str(), kTitle, 4) != 6) return;  // 4: Yes / No, 6: Yes
   }
-
-  // Step 2: the Pre-Flight list.
-  std::string msg = preflightText(s) + "\nExport " + formatLabel + "?";
-  if (ShowMessageBox(msg.c_str(), kTitle, 1) != 1) return;
 
   // Step 3: render into a project copy, read the copy instead of the session, and delete the
   // copy again. The session itself is never changed.
@@ -542,24 +585,41 @@ static void exportSession(aafugo::ExportTarget target) {
     }
   }
 
-  // Step 4: the export folder, then the video copy (when chosen).
+  // Step 4: the export folder.
   fs::create_directories(dir, ec);
   if (!fs::is_directory(dir, ec)) {
     ShowMessageBox(("Can't create the folder " + choice.folder + ". Nothing exported.").c_str(), kTitle, 0);
     return;
   }
-  std::string videoLine = choice.copyVideo ? copyVideos(dir, s) : "";
+
+  // The boarding pass, filled in as the export goes: the flight, the files and the notes.
+  aafugo::BoardingInfo pass;
+  pass.target = target;
+  pass.sessionLine = choice.sessionLine;
+  pass.passenger = out.filename().u8string();
+  pass.gate = s.tc(0);
+  pass.seat = seatText(s);
+  pass.travelClass = target == aafugo::kTargetDawProject ? "DAWproject" : choice.linked ? "Linked BWF" : "Embedded";
+  pass.flight = aafugo::flightNumber(target);
+  pass.folder = dir.u8string();
+  pass.saveLook = choice.saveLook;
 
   // Step 5: write the file.
-  char b[600];
   if (target == aafugo::kTargetDawProject) {
     aafugo::ExportSummary r = aafugo::writeDawProject(s, out.u8string());
     if (!r.error.empty()) {
       ShowMessageBox(("Export failed: " + r.error).c_str(), kTitle, 0);
       return;
     }
-    snprintf(b, sizeof b, "%d clips, %d fades, %d clip gains, %d tracks, %d folders, %d plugins (%d left out).",
-             r.clips, r.fades, r.gains, r.tracks, r.folders, r.plugins, r.pluginsSkipped);
+    pass.onBoard = {
+        {r.tracks, "tracks"}, {r.clips, "clips"}, {r.fades, "fades"}, {r.gains, "clip gains"}, {r.plugins, "plug-ins"}};
+    pass.baggage.push_back({pass.passenger, "DAWproject \xc2\xb7 " + sizeOf(out)});
+    if (r.folders)
+      pass.notes.push_back(std::to_string(r.folders) + (r.folders == 1 ? " folder" : " folders") +
+                           " became group tracks.");
+    if (r.pluginsSkipped)
+      pass.notes.push_back(std::to_string(r.pluginsSkipped) +
+                           (r.pluginsSkipped == 1 ? " plug-in was" : " plug-ins were") + " left out.");
   } else {
     aafugo::AafOptions o;
     if (target == aafugo::kTargetProTools) o.nameLimit = 31;
@@ -580,28 +640,41 @@ static void exportSession(aafugo::ExportTarget target) {
       o.guidePos = gs;
     }
 
-    // Write the AAF, then tell the user what went out.
+    // Write the AAF, then note what went out.
     aafugo::AafSummary r = aafugo::writeAaf(s, out.u8string(), o);
     if (!r.ok) {
       ShowMessageBox(("Export failed: " + r.error).c_str(), kTitle, 0);
       return;
     }
-    snprintf(b, sizeof b,
-             "%d tracks, %d clips, %d fades, %d crossfades, %d clip gains.\nPan: %d tracks, automated on %d. Volume "
-             "automation on %d tracks.%s",
-             r.tracks, r.clips, r.fades, r.crossfades, r.gains, r.pans, r.panAutomation, r.volumeAutomation,
-             r.renamed ? "\nDuplicate track names got a number." : "");
-    std::string g = !choice.guide ? ""
-                    : r.guide     ? (video ? "\nStereo guide mix on top, as long as the video."
-                                           : "\nStereo guide mix on top (no video found: the whole project).")
-                                  : "\nThe guide mix could not be rendered.";
-    if (choice.linked)
-      g += "\nAudio linked: " + std::to_string(r.mediaFiles) + " WAV files in \"" + choice.name +
-           " Audio Files\". Send that folder along with the AAF.";
-    strncat(b, g.c_str(), sizeof b - strlen(b) - 1);
+    pass.onBoard = {{r.tracks, "tracks"},
+                    {r.clips, "clips"},
+                    {r.fades, "fades"},
+                    {r.crossfades, "crossfades"},
+                    {r.gains, "clip gains"}};
+    pass.baggage.push_back({pass.passenger, "AAF \xc2\xb7 " + sizeOf(out)});
+    if (choice.linked) {
+      fs::path media = fs::u8path(o.mediaDir);
+      pass.baggage.push_back(
+          {media.filename().u8string() + "/", std::to_string(r.mediaFiles) + " BWF \xc2\xb7 " + sizeOf(media)});
+      pass.notes.push_back("Audio linked: send the folder \"" + media.filename().u8string() + "\" along with the AAF.");
+    }
+    if (choice.guide && r.guide) {
+      pass.baggage.push_back({fs::u8path(guide).filename().u8string(), "Guide mix \xc2\xb7 " + lengthText(ge - gs)});
+      pass.notes.push_back(video ? "Stereo guide mix on top, as long as the video."
+                                 : "Stereo guide mix on top (no video found: the whole project).");
+    } else if (choice.guide)
+      pass.notes.push_back("The guide mix could not be rendered.");
+    char b[200];
+    snprintf(b, sizeof b, "Pan on %d tracks, automated on %d. Volume automation on %d tracks.", r.pans, r.panAutomation,
+             r.volumeAutomation);
+    pass.notes.push_back(b);
+    if (r.renamed) pass.notes.push_back("Duplicate track names got a number.");
   }
-  std::string done = "Cheers. Your session is on its way.\n\n" + out.u8string() + "\n\n" + b + videoLine;
-  ShowMessageBox(done.c_str(), kTitle, 0);
+
+  // The video copy (when chosen), then the boarding pass.
+  if (choice.copyVideo) copyVideos(dir, s, &pass);
+  applyLook();
+  aafugo::runBoardingPass(GetMainHwnd(), pass);
 }
 
 // ---------------------------------------------------------------- non-audio sorting

@@ -4,9 +4,10 @@
 // Renders the export window to SVG without REAPER, to check the layout (the same way OLAAF checks its windows).
 // SWELL's drawing functions are replaced by stand-ins that write SVG elements, and the text is measured with
 // Mulish's real advance widths, so the picture lines up like the real window.
-//   render_export_window <session.rpp> <output.svg> [light|dark] [state]
-// `state` is passed on to exportDialogPaintTest: "menu", "update", "hover:<id>", "pt" (Pro Tools), "dp"
-// (DAWproject), "linked", "asis". Build it on Linux with tools/render_export_window.sh.
+//   render_export_window <session.rpp> <output.svg> [light|dark] [state] [export|terminal|pass]
+// `state` is passed on to the window's paint test: "menu", "update", "hover:<id>", "pt" (Pro Tools), "dp"
+// (DAWproject), "linked", "asis". The last argument picks the window: the export window (the default), the terminal
+// or the boarding pass. Build it on Linux with tools/render_export_window.sh.
 
 #include <cmath>
 #include <cstdio>
@@ -16,7 +17,9 @@
 #include <vector>
 
 #include "../src/core/session.h"
+#include "../src/ext/boarding_pass.h"
 #include "../src/ext/export_dialog.h"
+#include "../src/ext/terminal.h"
 #include "../src/ext/theme.h"
 
 #undef min
@@ -263,7 +266,43 @@ int main(int argc, char **argv) {
   setThemeMode(argc > 3 && !strcmp(argv[3], "dark") ? 1 : 2);
 
   svg.clear();
-  exportDialogPaintTest(c, (HDC)1, state.c_str(), clearSvg);
+  std::string which = argc > 5 ? argv[5] : "export";
+  if (which == "terminal") {
+    // The terminal, filled in the way main.cpp does.
+    TerminalInfo t;
+    t.target = c.target;
+    t.sessionLine = c.sessionLine;
+    t.passenger = s.name;
+    t.gate = s.tc(0);
+    t.seat = "48 kHz \xc2\xb7 30 fps";
+    int items = 0;
+    for (auto &tr : s.tracks) items += (int)tr.clips.size();
+    t.luggage = std::to_string(s.tracks.size()) + " tracks \xc2\xb7 " + std::to_string(items) + " items";
+    t.length = "4:03";
+    t.carryOn = c.videoInfo;
+    for (auto &f : s.findings) t.notes.push_back({f.level, f.title, f.detail});
+    terminalPaintTest(t, (HDC)1, state.c_str(), clearSvg);
+  } else if (which == "pass") {
+    // The boarding pass after a linked Pro Tools export of the session (the numbers aafugo-cli gives for it).
+    BoardingInfo b;
+    b.target = c.target;
+    b.sessionLine = c.sessionLine;
+    b.passenger = c.names[c.target] + (c.target == kTargetDawProject ? ".dawproject" : ".aaf");
+    b.gate = s.tc(0);
+    b.seat = "48 kHz \xc2\xb7 30 fps";
+    b.travelClass = c.target == kTargetDawProject ? "DAWproject" : c.linked ? "Linked BWF" : "Embedded";
+    b.flight = c.target == kTargetProTools ? "AFG 031" : c.target == kTargetNuendo ? "AFG 048" : "AFG 014";
+    b.folder = c.folder;
+    b.onBoard = {{22, "tracks"}, {89, "clips"}, {99, "fades"}, {8, "crossfades"}, {56, "clip gains"}};
+    b.baggage = {{b.passenger, c.linked ? "AAF \xc2\xb7 1.2 MB" : "AAF \xc2\xb7 412 MB"}};
+    if (c.linked) b.baggage.push_back({c.names[c.target] + " Audio Files/", "118 BWF \xc2\xb7 404 MB"});
+    b.baggage.push_back({c.names[c.target] + "_Guide.wav", "Guide mix \xc2\xb7 4:03"});
+    b.baggage.push_back({"SpottingDemo_Picture.mp4", "Reference video \xc2\xb7 18 MB"});
+    b.notes = {"Stereo guide mix on top, as long as the video.", "Pan on 12 tracks, automated on 2.",
+               "Volume automation on 3 tracks.", "Video copied along, it starts at 00:00:00:00."};
+    boardingPassPaintTest(b, (HDC)1, state.c_str(), clearSvg);
+  } else
+    exportDialogPaintTest(c, (HDC)1, state.c_str(), clearSvg);
   std::string out = "<svg xmlns='http://www.w3.org/2000/svg' width='" + std::to_string(880 * kZoom) + "' height='" +
                     std::to_string(664 * kZoom) + "' viewBox='0 0 " + std::to_string(880 * kZoom) + " " +
                     std::to_string(664 * kZoom) + "'>\n" + svg + "</svg>\n";

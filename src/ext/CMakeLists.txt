@@ -1,9 +1,11 @@
 # AAFUGO REAPER extension: reaper_aafugo.dll / .dylib / .so
 
-# The export window is drawn by hand (export_dialog.cpp) with the drawing pieces it shares with
-# OLAAF: the look's colors (theme), smooth rounded shapes (round), the dmajorsound mark (logo) and
-# the embedded fonts Mulish and Red Hat Mono (fonts, fonts_data on Windows and Mac).
-set(EXT_SRC main.cpp update.cpp export_dialog.cpp theme.cpp round.cpp logo.cpp fonts.cpp)
+# The AAFUGO windows (terminal, export window, boarding pass) are drawn by hand on a shared base
+# (ui_kit) with the drawing pieces they share with OLAAF: the look's colors (theme), smooth rounded
+# shapes (round), the dmajorsound mark (logo) and the embedded fonts Mulish and Red Hat Mono (fonts,
+# fonts_data on Windows and Mac).
+set(EXT_SRC main.cpp update.cpp ui_kit.cpp export_dialog.cpp terminal.cpp boarding_pass.cpp theme.cpp round.cpp
+            logo.cpp fonts.cpp)
 if(WIN32 OR APPLE)
   list(APPEND EXT_SRC fonts_data.cpp)
 endif()
