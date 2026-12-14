@@ -687,6 +687,27 @@ Session parseRpp(const std::string &text, const std::string &path) {
       tr.pan = numAt(vp, 2, 0.0);
     }
 
+    // An envelope that never moves (one point, or all points at the same value) is no automation:
+    // it sets the level or the pan for the whole track, so it takes the fader's or the knob's place.
+    // This way a folder with a flat envelope (say -24 dB on a dialog stem) is folded into its tracks
+    // like a fader, and a flat pan envelope at the center adds nothing to the AAF.
+    auto flat = [](const std::vector<EnvPoint> &pts, double *v) {
+      if (pts.empty()) return false;
+      for (auto &p : pts)
+        if (std::fabs(p.value - pts[0].value) > 1e-9) return false;
+      *v = pts[0].value;
+      return true;
+    };
+    double fv;
+    if (flat(tr.volEnv, &fv)) {
+      tr.volume = fv;
+      tr.volEnv.clear();
+    }
+    if (flat(tr.panEnv, &fv)) {
+      tr.pan = fv;
+      tr.panEnv.clear();
+    }
+
     // Folder tracks have no audio of their own in the AAF, so their fader levels are folded
     // into the child track. Folder pans and automation cannot be folded in cleanly; they are
     // recorded here so the Pre-Flight can warn about them.
