@@ -68,8 +68,8 @@ struct Flight {
 const Flight kFlights[3] = {
     {kTargetProTools, "AFG 031", "PRO TOOLS", "AAF",
      "An AAF for Pro Tools: clip gain, fades, crossfades, volume and pan. Track names up to 31 characters."},
-    {kTargetNuendo, "AFG 048", "UNIVERSAL", "AAF",
-     "The general AAF for Nuendo, Cubase, DaVinci Resolve and Logic Pro: clip gain, fades, crossfades, volume and pan. "
+    {kTargetNuendo, "AFG 048", "OTHERS", "AAF",
+     "The general AAF for others (Nuendo/Cubase, DaVinci, Logic etc.): clip gain, fades, crossfades, volume and pan. "
      "Stereo travels as .L / .R."},
     {kTargetDawProject, "AFG 014", "NUENDO / CUBASE", "DAWPROJECT",
      "A DAWproject for Nuendo and Cubase 14 or later (also Studio One and Bitwig): tracks, plug-ins, automation."},
@@ -246,7 +246,7 @@ class TerminalWindow : public Window {
     double hr = kR - pw - 26 - cw;
     bool hint = !tip.empty();
     std::string dest = t.target == kTargetProTools ? "Pro Tools (AAF)"
-                       : t.target == kTargetNuendo ? "Nuendo, Resolve, Logic (AAF)"
+                       : t.target == kTargetNuendo ? "Others: Nuendo/Cubase, DaVinci, Logic (AAF)"
                                                    : "Nuendo / Cubase (DAWproject)";
     std::vector<std::string> lines =
         fitLines(g, fSmall, hint ? tip : "Boarding for " + dest + ". Check in to choose the tracks and the options.",

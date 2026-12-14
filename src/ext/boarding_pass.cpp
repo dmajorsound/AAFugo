@@ -45,8 +45,8 @@ const int kMaxFiles = 4, kMaxNotes = 4;
 enum HitId { H_SHOW = 1, H_DONE, H_FILE };
 
 // The three-letter code and the name of each destination.
-const char *const kCodes[3] = {"PTX", "AAF", "DAW"};
-const char *const kNames[3] = {"Pro Tools", "Nuendo \xc2\xb7 Resolve \xc2\xb7 Logic", "DAWproject"};
+const char *const kCodes[3] = {"PTX", "OTH", "DAW"};
+const char *const kNames[3] = {"Pro Tools", "Others (Nuendo, DaVinci, Logic)", "DAWproject"};
 
 // Today as "14 DEC".
 std::string dateText() {
