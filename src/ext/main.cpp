@@ -451,7 +451,7 @@ static bool askChoices(aafugo::ExportTarget target, const std::string &projFile,
   c->render = globalFlag("render", true);
   c->copyVideo = globalFlag("copyVideo", false);
   c->guide = globalFlag("guide", true);
-  c->foldFolders = globalFlag("foldFolders", true);
+  c->foldFolders = globalFlag("foldFolders", false);
   c->saveLook = [](const char *look) { SetExtState("AAFUGO", "look", look, true); };
 
   // The session's facts: its file, sample rate, frame rate and start, and its tracks.

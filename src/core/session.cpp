@@ -572,7 +572,9 @@ static void preflight(Session &s, size_t nameLimit = 31) {
           {"note", b,
            mono + (nm > 4 ? " ..." : "") + " - set it by hand in Fairlight, and pan Guide.L / .R hard left and right"});
     }
-    if (nf) F.push_back({"warning", "Folder pan or automation stays out", fold + " - folder faders are included"});
+    if (nf)
+      F.push_back({"warning", "Folder pan or automation stays out",
+                   fold + " - folder faders only with \"Add folder levels to the tracks\""});
     int cm = 0;
     for (auto &t : s.tracks)
       for (auto &c : t.clips)

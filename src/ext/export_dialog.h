@@ -61,7 +61,7 @@ struct ExportChoice {
   bool render = true;  // render the items with take FX, pitch or playrate first
   bool copyVideo = false;
   bool guide = true;
-  bool foldFolders = true;  // AAF: folder levels are added into the tracks below them
+  bool foldFolders = false;  // AAF: folder levels are added into the tracks below them
 
   // Called when the user picks another look with a click on the AAFUGO mark ("system", "dark" or "light").
   std::function<void(const char *look)> saveLook;

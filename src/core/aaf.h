@@ -18,7 +18,7 @@ struct AafOptions {
   bool comments = true;  // plugin lists as AAF comments
   // An AAF has no folders: when on, each folder's level (fader, or an envelope that never moves) is
   // multiplied into the tracks inside it, so they sound as in REAPER. Off: the tracks keep their own level.
-  bool foldFolders = true;
+  bool foldFolders = false;
   std::string tmpDir;  // where split channels are staged (default: next to the AAF)
   // Linked media instead of embedded: every channel becomes a mono Broadcast WAV of its own in
   // mediaDir, and the AAF only points at those files (small AAF, media travels in a folder).

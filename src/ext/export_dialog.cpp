@@ -368,10 +368,33 @@ void ExportWindow::paintOptions(const Gfx &g) {
                          : !folders ? "Every folder sits at 0 dB: nothing to add."
                                     : c.folderLevels;
   option(g, l, 472, r, "Add folder levels to the tracks", foldHint, aaf && folders && c.foldFolders, aaf && folders,
-         H_FOLD,
-         "An AAF has no folders. On: each folder's level is added into the tracks inside it, so they sound as in "
-         "REAPER. Off: the tracks go out at their own level. Moving folder automation always stays out.",
+         H_FOLD, "On: folder levels go into the tracks, like a VCA. Off: the tracks keep their own level.",
          aaf && folders);
+
+  // While the mouse is over this option, a box above it explains exactly what happens, on and off. The hint row at
+  // the bottom has room for two lines only, and this choice changes the levels of the mix, so it says more.
+  if (hovered(H_FOLD)) {
+    static const char *const kExplain[] = {
+        "An AAF has no folders: every track arrives on its own, without the folders it sat in.",
+        "On: AAFugo works like a VCA. The level of each folder (its fader, or a volume envelope that never moves) is "
+        "added to the level of every track inside it, in dB. Folders inside folders add up. The tracks then sound as "
+        "in REAPER.",
+        "Off: every track goes out at its own level. The folder levels are lost, the mix starts from the raw tracks.",
+        "Either way, folder pan and folder automation that moves stay out (Pre-Flight lists them).",
+        "Grey for DAWproject, which keeps real folders, and when every folder sits at 0 dB.",
+    };
+    const double bt = 176, bb = 462, pad = 16;
+    g.rbox(l - 8, bt, r, bb, 10, kBlueLine, kPanel);
+    g.text(fBold, kInk, "Add folder levels to the tracks", l + pad - 8, bt + 10, r - pad, bt + 34, DT_LEFT);
+    double y = bt + 40;
+    for (const char *para : kExplain) {
+      for (auto &ln : fitLines(g, fSmall, para, r - l - 2 * pad + 8, 6)) {
+        g.text(fSmall, kInk, ln, l + pad - 8, y, r - pad, y + 18, DT_LEFT);
+        y += 18;
+      }
+      y += 7;
+    }
+  }
 }
 
 // Draws the row with the folder (a click chooses another) and the file name (a real text field over its box).

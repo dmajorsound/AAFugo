@@ -2,8 +2,9 @@
 // Copyright (C) 2026 dmajorsound. Licensed under the GNU GPL v2 or later.
 //
 // aafugo-cli: the export without REAPER, for testing.
-//   aafugo-cli [--linked] <session.rpp> <out dir> [dawproject|aaf|aaf-pt] [guide.wav guide-position]
+//   aafugo-cli [--linked] [--fold-folders] <session.rpp> <out dir> [dawproject|aaf|aaf-pt] [guide.wav guide-position]
 // --linked writes the AAF's audio as WAV files into "<AAF name> Audio Files" instead of embedding it.
+// --fold-folders adds the folder levels into the tracks inside them (the export window's option, off by default).
 // Prints the Pre-Flight list, writes <name>_sorted.rpp (non-audio sorted out) and the export.
 
 #include <cmath>
@@ -22,21 +23,23 @@
 // Reads the session, prints the Pre-Flight list, writes the sorted copy (non-audio on its own
 // tracks) and the requested export into <out dir>. Returns 0 on success, 1 on any error.
 int main(int argc, char **argv) {
-  // "--linked" may stand anywhere; it is taken out, so the other arguments keep their places.
-  bool linked = false;
+  // "--linked" and "--fold-folders" may stand anywhere; they are taken out, so the other arguments keep their places.
+  bool linked = false, fold = false;
   std::vector<char *> args;
   for (int i = 0; i < argc; i++) {
     if (!std::strcmp(argv[i], "--linked"))
       linked = true;
+    else if (!std::strcmp(argv[i], "--fold-folders"))
+      fold = true;
     else
       args.push_back(argv[i]);
   }
   argc = (int)args.size();
   argv = args.data();
   if (argc < 3) {
-    std::fprintf(
-        stderr,
-        "usage: aafugo-cli [--linked] <session.rpp> <out dir> [dawproject|aaf|aaf-pt] [guide.wav pos [length]]\n");
+    std::fprintf(stderr,
+                 "usage: aafugo-cli [--linked] [--fold-folders] <session.rpp> <out dir> [dawproject|aaf|aaf-pt] "
+                 "[guide.wav pos [length]]\n");
     return 2;
   }
   std::string rpp = argv[1], out = argv[2];
@@ -72,6 +75,7 @@ int main(int argc, char **argv) {
       aafugo::AafOptions o;
       if (pt) o.nameLimit = 31;
       o.linked = linked;
+      o.foldFolders = fold;
       if (argc > 4) o.guidePath = argv[4];  // test: a stereo WAV as the guide, at argv[5] seconds
       if (argc > 5) o.guidePos = std::atof(argv[5]);
       if (argc > 6) {
