@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.18)
-project(AAFUGO VERSION 0.2.5 LANGUAGES C CXX)
+project(AAFUGO VERSION 0.3.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -8,7 +8,7 @@ if(APPLE)
   set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "")
 endif()
 
-# ---- AAFUGO core: session model, non-audio sorting, writers
+# ---- AAFugo core: session model, non-audio sorting, writers
 add_library(aafugo_core STATIC
   src/core/session.cpp
   src/core/zip.cpp

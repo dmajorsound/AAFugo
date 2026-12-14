@@ -1,12 +1,12 @@
-// AAFUGO - session export for REAPER
+// AAFugo - session export for REAPER
 // Copyright (C) 2026 dmajorsound. Licensed under the GNU GPL v2 or later.
 //
-// The boarding pass: the last AAFUGO window of an export. It shows what went out, the way a boarding pass names a
+// The boarding pass: the last AAFugo window of an export. It shows what went out, the way a boarding pass names a
 // flight: from REAPER to the destination, the file name as the passenger, the start timecode as the gate, sample
 // rate and frame rate as the seat, embedded or linked audio as the class. Under it are the numbers of what is on
 // board (tracks, clips, fades, ...), the notes about the export, and on the stub the files written (the baggage).
 //
-// The stamp says the export was written. AAFUGO does not read the file back yet, so it does not claim more.
+// The stamp says the export was written. AAFugo does not read the file back yet, so it does not claim more.
 
 #pragma once
 

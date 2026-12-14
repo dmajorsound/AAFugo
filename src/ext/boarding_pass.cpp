@@ -1,7 +1,7 @@
-// AAFUGO - session export for REAPER
+// AAFugo - session export for REAPER
 // Copyright (C) 2026 dmajorsound. Licensed under the GNU GPL v2 or later.
 //
-// The boarding pass (see boarding_pass.h). It is an AAFUGO window (see ui_kit.h): the top bar, the footer, the look
+// The boarding pass (see boarding_pass.h). It is an AAFugo window (see ui_kit.h): the top bar, the footer, the look
 // menu and the update note come from there. This file paints the pass: the main part with the flight, the facts, what
 // is on board and the notes, and the stub with the baggage, the stamp and a bar code.
 
@@ -61,7 +61,7 @@ std::string dateText() {
 class BoardingWindow : public Window {
  public:
   explicit BoardingWindow(BoardingInfo &info) : b(info) {
-    title = "AAFUGO \xe2\x80\x93 Boarding pass";
+    title = "AAFugo \xe2\x80\x93 Boarding pass";
     saveLook = b.saveLook;
   }
 

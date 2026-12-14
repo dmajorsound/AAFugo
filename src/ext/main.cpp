@@ -1,10 +1,10 @@
-// AAFUGO - session export for REAPER
+// AAFugo - session export for REAPER
 // Copyright (C) 2026 dmajorsound. Licensed under the GNU GPL v2 or later.
 //
 // The REAPER extension: menu, actions and the export flow. The file formats themselves are
 // written by the core library (src/core), which knows nothing about REAPER.
 //
-// Everything lives under Extensions > dmajorsound > AAFUGO:
+// Everything lives under Extensions > dmajorsound > AAFugo:
 //
 //   * Export AAF for Pro Tools...         AAF with embedded audio, track names cut at 31 characters
 //   * Export AAF for DaVinci Resolve...  the AAF with the track level on the clips (Fairlight ignores track levels)
@@ -18,7 +18,7 @@
 //     opens the export window (tracks, embedded or linked audio, rendering of items with take FX,
 //     pitch or playrate, guide mix, video copy, folder and file name; the last choices are
 //     remembered), then the export is written and a boarding pass shows what went out. By default it goes into
-//     "<project folder>/AAFUGO export", as before. The AAF exports can also render a stereo
+//     "<project folder>/AAFugo export", as before. The AAF exports can also render a stereo
 //     guide mix over the length of the video and put it on top.
 //
 //   * Sort non-audio items...   moves MIDI, video, notes and other non-audio items onto their
@@ -105,10 +105,10 @@ namespace fs = std::filesystem;
 
 static int g_cmdExport = 0, g_cmdExportPT = 0, g_cmdExportDP = 0, g_cmdExportDV = 0, g_cmdSort = 0, g_cmdManual = 0;
 // Commands of the update entry. Until the 0.3 dialog brings a footer note like OLAAF has,
-// the update lives as one entry (with a submenu) at the end of the AAFUGO menu.
+// the update lives as one entry (with a submenu) at the end of the AAFugo menu.
 static int g_cmdUpd = 0, g_cmdUpdOnly = 0, g_cmdUpdInstall = 0, g_cmdUpdReveal = 0, g_cmdUpdFolder = 0,
            g_cmdUpdNews = 0;
-static const char *kTitle = "AAFUGO";
+static const char *kTitle = "AAFugo";
 static const char *kManualUrl = "https://dmajorsound.com/software/aafugo/manual.html";
 // The extension's own module (Windows needs it to create the export window).
 static HINSTANCE g_hInst = nullptr;
@@ -141,8 +141,8 @@ static void openManualPage(const char *url) {
 
 // ---------------------------------------------------------------- export
 
-// Tells the user that something went wrong and writes it to AAFUGO's log, so the footer of the
-// next AAFUGO window shows it and it can be sent to support.
+// Tells the user that something went wrong and writes it to AAFugo's log, so the footer of the
+// next AAFugo window shows it and it can be sent to support.
 // `serious` marks what should not happen at all; it makes the note blink.
 static void fail(const std::string &msg, bool serious = false) {
   aafugo::logError(msg, serious);
@@ -183,7 +183,7 @@ static bool renderedCopy(const std::string &projFile, std::string *copy, int *co
   Main_OnCommand(40601, 0);  // Item: Render items to new take
   *copy = (fs::path(projFile).parent_path() / ".aafugo_rendered.rpp").string();
   Main_SaveProjectEx(nullptr, copy->c_str(), 0);  // a copy; the project keeps its file name
-  Undo_EndBlock2(nullptr, "AAFUGO: render items for export", -1);
+  Undo_EndBlock2(nullptr, "AAFugo: render items for export", -1);
   Undo_DoUndo2(nullptr);  // back to the session as it was (the rendered files stay on disk)
 
   // Restore the user's selection.
@@ -318,6 +318,8 @@ static std::string sizeText(unsigned long long bytes) {
 // are remembered for every project (REAPER's extension settings). The folder and the file names
 // belong to one project, so they are stored in the project itself, and only when they differ
 // from the defaults: a project that is renamed or moved then still gets fresh defaults.
+// The settings section stays "AAFUGO" in capitals, as before the app was called AAFugo, so the
+// choices made with an older version are kept.
 static std::string projState(const char *key) {
   std::vector<char> b(4096, 0);
   GetProjExtState(nullptr, "AAFUGO", key, b.data(), (int)b.size());
@@ -341,8 +343,8 @@ static std::string defaultName(const std::string &projName, int target) {
                                                         : "_Nuendo-Cubase");
 }
 
-// Picks the look of the AAFUGO windows: System (REAPER's theme colors), Dark or Light, as chosen
-// last time with a click on the AAFUGO mark.
+// Picks the look of the AAFugo windows: System (REAPER's theme colors), Dark or Light, as chosen
+// last time with a click on the AAFugo mark.
 static void applyLook() {
   const char *v = GetExtState("AAFUGO", "look");
   std::string look = v ? v : "";
@@ -440,10 +442,10 @@ static bool askChoices(aafugo::ExportTarget target, const std::string &projFile,
   fs::path proj = fs::u8path(projFile);
   std::string projName = proj.stem().u8string();
 
-  // The defaults are what AAFUGO 0.2 did without asking: "<project folder>/AAFUGO export",
+  // The defaults are what AAFugo 0.2 did without asking: "<project folder>/AAFugo export",
   // "<project>_ProTools" (or _Nuendo-Cubase), audio embedded, no video copy, guide mix on, and
   // the items with take FX, pitch or playrate rendered.
-  std::string defFolder = (proj.parent_path() / "AAFUGO export").u8string();
+  std::string defFolder = (proj.parent_path() / "AAFugo export").u8string();
   std::string f = projState("folder");
   c->folder = f.empty() ? defFolder : f;
   for (int t = 0; t < aafugo::kTargetCount; t++) {
@@ -557,7 +559,7 @@ static void exportSteps(aafugo::ExportTarget target) {
   char fn[4096] = "";
   EnumProjects(-1, fn, sizeof fn);
   if (!fn[0]) {
-    ShowMessageBox("Save the project first. AAFUGO exports a saved REAPER project.", kTitle, 0);
+    ShowMessageBox("Save the project first. AAFugo exports a saved REAPER project.", kTitle, 0);
     return;
   }
   Main_OnCommand(40026, 0);  // File: Save project
@@ -710,9 +712,9 @@ static void exportSession(aafugo::ExportTarget target) {
   try {
     exportSteps(target);
   } catch (std::exception &e) {
-    fail(std::string("AAFUGO ran into an unexpected error: ") + e.what(), true);
+    fail(std::string("AAFugo ran into an unexpected error: ") + e.what(), true);
   } catch (...) {
-    fail("AAFUGO ran into an unexpected error.", true);
+    fail("AAFugo ran into an unexpected error.", true);
   }
 }
 
@@ -781,7 +783,7 @@ static void sortNonAudio() {
   PreventUIRefresh(-1);
   TrackList_AdjustWindows(false);
   UpdateArrange();
-  Undo_EndBlock2(nullptr, "AAFUGO: sort non-audio items", -1);
+  Undo_EndBlock2(nullptr, "AAFugo: sort non-audio items", -1);
   ShowMessageBox(("Moved onto NON-AUDIO tracks:\n\n" + summary + "\nUndo brings them back.").c_str(), kTitle, 0);
 }
 
@@ -848,7 +850,7 @@ static void updateClick() {
 // Lets the user pick the folder updates are downloaded to (kept across REAPER sessions).
 static void updateChooseFolder() {
   std::string p;
-  if (pickFolder("AAFUGO: choose where updates are downloaded to", aafugo::updateFolder(), &p))
+  if (pickFolder("AAFugo: choose where updates are downloaded to", aafugo::updateFolder(), &p))
     aafugo::setUpdateFolder(p, true);
 }
 
@@ -951,7 +953,7 @@ static HMENU g_updSub = nullptr;  // the update entry's submenu, rebuilt each ti
 static int g_updPos = -1;         // its position in the Extensions menu (-1: not there)
 
 // the update entry, like the footer note in OLAAF:
-//   "● 0.3 is out"  ·  "Downloading 0.3 … 42%"  ·  "● 0.3 downloaded"  ·  "● Download failed"  (last item of the AAFUGO
+//   "● 0.3 is out"  ·  "Downloading 0.3 … 42%"  ·  "● 0.3 downloaded"  ·  "● Download failed"  (last item of the AAFugo
 //   menu)
 // with the right-click choices of the footer as its submenu
 static void updateMenuEntry(HMENU menu) {
@@ -1016,7 +1018,7 @@ static void updateMenuEntry(HMENU menu) {
     addItem(sub, g_cmdUpdFolder, ("Download to: " + (shortDir.empty() ? dir : shortDir) + " \xe2\x80\xa6").c_str());
   addItem(sub, g_cmdUpdNews, "What's new (release page)");
 
-  // Append the entry with its submenu at the end of the AAFUGO menu and remember where it is.
+  // Append the entry with its submenu at the end of the AAFugo menu and remember where it is.
   MENUITEMINFO mi;
   memset(&mi, 0, sizeof(mi));
   mi.cbSize = sizeof(mi);
@@ -1029,7 +1031,7 @@ static void updateMenuEntry(HMENU menu) {
   g_updSub = sub;
 }
 
-// Extensions > dmajorsound > AAFUGO > ... . The "dmajorsound" submenu is shared with OLAAF and the
+// Extensions > dmajorsound > AAFugo > ... . The "dmajorsound" submenu is shared with OLAAF and the
 // other dmajorsound extensions: each finds it by its exact name and only creates it when it's missing.
 static std::string menuText(HMENU menu, int pos, HMENU *sub) {
   char buf[256] = {0};
@@ -1044,7 +1046,7 @@ static std::string menuText(HMENU menu, int pos, HMENU *sub) {
   return (mi.fType & MFT_SEPARATOR) ? "" : std::string(buf);
 }
 
-// Changes the text of a menu item (used for the update dot on "AAFUGO").
+// Changes the text of a menu item (used for the update dot on "AAFugo").
 static void setMenuText(HMENU menu, int pos, const std::string &text) {
   MENUITEMINFO mi;
   memset(&mi, 0, sizeof(mi));
@@ -1075,25 +1077,25 @@ static HMENU findOrAddSubmenu(HMENU parent, const char *name) {
 
 static HMENU g_dmMenu = nullptr, g_aafMenu = nullptr;
 
-// a dot on "AAFUGO" while a new version is out ("dmajorsound" keeps its exact name: the other
+// a dot on "AAFugo" while a new version is out ("dmajorsound" keeps its exact name: the other
 // dmajorsound extensions find the shared submenu by it)
 static void markUpdate() {
   if (updTag().empty() || !g_dmMenu || !g_aafMenu) return;
   for (int i = 0; i < GetMenuItemCount(g_dmMenu); i++) {
     HMENU sub = nullptr;
     menuText(g_dmMenu, i, &sub);
-    if (sub == g_aafMenu) setMenuText(g_dmMenu, i, "AAFUGO  \xe2\x97\x8f");
+    if (sub == g_aafMenu) setMenuText(g_dmMenu, i, "AAFugo  \xe2\x97\x8f");
   }
 }
 
 // REAPER calls this when it builds the Extensions menu (flag 0) and each time before it opens
-// (flag 1). On 0 the AAFUGO submenu is built, on 1 the update entry is brought up to date.
+// (flag 1). On 0 the AAFugo submenu is built, on 1 the update entry is brought up to date.
 static void menuHook(const char *menuId, void *menu, int flag) {
   if (!menu || strcmp(menuId, "Main extensions")) return;
   HMENU ext = (HMENU)menu;
   if (flag == 0) {
     g_dmMenu = findOrAddSubmenu(ext, "dmajorsound");
-    g_aafMenu = findOrAddSubmenu(g_dmMenu, "AAFUGO");
+    g_aafMenu = findOrAddSubmenu(g_dmMenu, "AAFugo");
     if (g_cmdExportPT) addItem(g_aafMenu, g_cmdExportPT, "Export AAF for Pro Tools...");
     if (g_cmdExportDV) addItem(g_aafMenu, g_cmdExportDV, "Export AAF for DaVinci Resolve...");
     if (g_cmdExport) addItem(g_aafMenu, g_cmdExport, "Export AAF for Others (Nuendo/Cubase, Audition, Logic etc.)...");
@@ -1129,41 +1131,42 @@ extern "C" REAPER_PLUGIN_DLL_EXPORT int REAPER_PLUGIN_ENTRYPOINT(REAPER_PLUGIN_H
   if (rec->caller_version != REAPER_PLUGIN_VERSION || !rec->GetFunc) return 0;
   if (REAPERAPI_LoadAPI(rec->GetFunc) != 0) return 0;
 
-  // The log lives in REAPER's resource folder, in "AAFUGO" (see log.h).
+  // The log lives in REAPER's resource folder, in "AAFUGO" (see log.h). The folder keeps its old
+  // capital name, so the log of an older version is found and continued.
   aafugo::logInit((std::filesystem::u8path(GetResourcePath()) / "AAFUGO").u8string());
   // The 0.1 id stays (it keeps shortcuts): it is now the general AAF for Nuendo, Cubase, Logic and others.
 
   // Register the actions. The string ids are what REAPER stores for shortcuts and toolbars,
   // so they must never change; the second text is the name in the action list.
   static custom_action_register_t exp = {0, "DMAJORSOUND_AAFUGO_EXPORT",
-                                         "AAFUGO: Export AAF for Others (Nuendo/Cubase, Audition, Logic etc.)...",
+                                         "AAFugo: Export AAF for Others (Nuendo/Cubase, Audition, Logic etc.)...",
                                          nullptr};
   static custom_action_register_t expPT = {0, "DMAJORSOUND_AAFUGO_EXPORT_PROTOOLS",
-                                           "AAFUGO: Export AAF for Pro Tools...", nullptr};
-  static custom_action_register_t expDP = {0, "DMAJORSOUND_AAFUGO_EXPORT_DAWPROJECT", "AAFUGO: Export DAWproject...",
+                                           "AAFugo: Export AAF for Pro Tools...", nullptr};
+  static custom_action_register_t expDP = {0, "DMAJORSOUND_AAFUGO_EXPORT_DAWPROJECT", "AAFugo: Export DAWproject...",
                                            nullptr};
   g_cmdExportPT = plugin_register("custom_action", &expPT);
   g_cmdExportDP = plugin_register("custom_action", &expDP);
   static custom_action_register_t expDV = {0, "DMAJORSOUND_AAFUGO_EXPORT_RESOLVE",
-                                           "AAFUGO: Export AAF for DaVinci Resolve...", nullptr};
+                                           "AAFugo: Export AAF for DaVinci Resolve...", nullptr};
   g_cmdExportDV = plugin_register("custom_action", &expDV);
   static custom_action_register_t srt = {0, "DMAJORSOUND_AAFUGO_SORT",
-                                         "AAFUGO: Sort non-audio items onto their own tracks", nullptr};
+                                         "AAFugo: Sort non-audio items onto their own tracks", nullptr};
   g_cmdExport = plugin_register("custom_action", &exp);
   g_cmdSort = plugin_register("custom_action", &srt);
-  static custom_action_register_t man = {0, "DMAJORSOUND_AAFUGO_MANUAL", "AAFUGO: Read manual", nullptr};
+  static custom_action_register_t man = {0, "DMAJORSOUND_AAFUGO_MANUAL", "AAFugo: Read manual", nullptr};
   g_cmdManual = plugin_register("custom_action", &man);
   // the update choices: actions too, so they work from the menu (no shortcuts expected)
-  static custom_action_register_t u1 = {0, "DMAJORSOUND_AAFUGO_UPDATE", "AAFUGO: Update (download and install)",
+  static custom_action_register_t u1 = {0, "DMAJORSOUND_AAFUGO_UPDATE", "AAFugo: Update (download and install)",
                                         nullptr};
-  static custom_action_register_t u2 = {0, "DMAJORSOUND_AAFUGO_UPDATE_ONLY", "AAFUGO: Update (download only)", nullptr};
-  static custom_action_register_t u3 = {0, "DMAJORSOUND_AAFUGO_UPDATE_INSTALL", "AAFUGO: Update (install downloaded)",
+  static custom_action_register_t u2 = {0, "DMAJORSOUND_AAFUGO_UPDATE_ONLY", "AAFugo: Update (download only)", nullptr};
+  static custom_action_register_t u3 = {0, "DMAJORSOUND_AAFUGO_UPDATE_INSTALL", "AAFugo: Update (install downloaded)",
                                         nullptr};
   static custom_action_register_t u4 = {0, "DMAJORSOUND_AAFUGO_UPDATE_REVEAL",
-                                        "AAFUGO: Update (show downloaded installer)", nullptr};
+                                        "AAFugo: Update (show downloaded installer)", nullptr};
   static custom_action_register_t u5 = {0, "DMAJORSOUND_AAFUGO_UPDATE_FOLDER",
-                                        "AAFUGO: Update (choose download folder)", nullptr};
-  static custom_action_register_t u6 = {0, "DMAJORSOUND_AAFUGO_UPDATE_NEWS", "AAFUGO: Update (what's new)", nullptr};
+                                        "AAFugo: Update (choose download folder)", nullptr};
+  static custom_action_register_t u6 = {0, "DMAJORSOUND_AAFUGO_UPDATE_NEWS", "AAFugo: Update (what's new)", nullptr};
   g_cmdUpd = plugin_register("custom_action", &u1);
   g_cmdUpdOnly = plugin_register("custom_action", &u2);
   g_cmdUpdInstall = plugin_register("custom_action", &u3);

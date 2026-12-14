@@ -1,7 +1,7 @@
-// AAFUGO - session export for REAPER
+// AAFugo - session export for REAPER
 // Copyright (C) 2026 dmajorsound. Licensed under the GNU GPL v2 or later.
 //
-// The export window (see export_dialog.h). It is an AAFUGO window (see ui_kit.h): the top bar, the footer, the look
+// The export window (see export_dialog.h). It is an AAFugo window (see ui_kit.h): the top bar, the footer, the look
 // menu and the update note come from there, and this file paints what lies in between: the target, the track list,
 // the options, the folder and file name, and the buttons. Only the file name is a real text field of the system.
 
@@ -18,7 +18,7 @@
 
 namespace aafugo {
 
-// Stores the extension's module handle for every AAFUGO window (see ui_kit.cpp).
+// Stores the extension's module handle for every AAFugo window (see ui_kit.cpp).
 extern HINSTANCE g_uiModule;
 void exportDialogSetInstance(HINSTANCE module) {
   g_uiModule = module;
@@ -102,7 +102,7 @@ void toggleTrack(ExportChoice &c, int i) {
 class ExportWindow : public Window {
  public:
   explicit ExportWindow(ExportChoice &choice) : c(choice) {
-    title = "AAFUGO \xe2\x80\x93 Session Export for REAPER";
+    title = "AAFugo \xe2\x80\x93 Session Export for REAPER";
     saveLook = c.saveLook;
   }
 

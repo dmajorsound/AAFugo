@@ -1,7 +1,7 @@
-// AAFUGO - session export for REAPER
+// AAFugo - session export for REAPER
 // Copyright (C) 2026 dmajorsound. Licensed under the GNU GPL v2 or later.
 //
-// The terminal: the first AAFUGO window of an export. A departures board lists where the session can fly (Pro
+// The terminal: the first AAFugo window of an export. A departures board lists where the session can fly (Pro
 // Tools, Nuendo / Cubase as AAF, or a DAWproject), with the session's start timecode as the gate. Under it are the
 // session's facts and the Pre-Flight notes, the announcements of this terminal. "Check in" goes on to the export
 // window with the destination picked on the board.

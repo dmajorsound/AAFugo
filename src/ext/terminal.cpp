@@ -1,7 +1,7 @@
-// AAFUGO - session export for REAPER
+// AAFugo - session export for REAPER
 // Copyright (C) 2026 dmajorsound. Licensed under the GNU GPL v2 or later.
 //
-// The terminal (see terminal.h). It is an AAFUGO window (see ui_kit.h): the top bar, the footer, the look menu and the
+// The terminal (see terminal.h). It is an AAFugo window (see ui_kit.h): the top bar, the footer, the look menu and the
 // update note come from there. This file paints the departures board, the session's facts and the announcements.
 //
 // The board is dark in every look, like a real one: white letters on flaps for the destination, blue for the time and
@@ -99,7 +99,7 @@ int rank(const std::string &level) {
 class TerminalWindow : public Window {
  public:
   explicit TerminalWindow(TerminalInfo &info) : t(info) {
-    title = "AAFUGO \xe2\x80\x93 Terminal";
+    title = "AAFugo \xe2\x80\x93 Terminal";
     saveLook = t.saveLook;
   }
 

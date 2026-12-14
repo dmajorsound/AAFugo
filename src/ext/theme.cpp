@@ -1,8 +1,8 @@
-// AAFUGO - session export for REAPER
+// AAFugo - session export for REAPER
 // Copyright (C) 2026 dmajorsound. Licensed under the GNU GPL v2 or later.
 //
-// The theme colors (see theme.h). Light and Dark are AAFUGO's own fixed looks, the same as in the design: white, and
-// graphite (#202125) like the AAFUGO icon. System derives every color from four of REAPER's theme colors, so the
+// The theme colors (see theme.h). Light and Dark are AAFugo's own fixed looks, the same as in the design: white, and
+// graphite (#202125) like the AAFugo icon. System derives every color from four of REAPER's theme colors, so the
 // windows fit any REAPER theme.
 
 #include "theme.h"
@@ -41,7 +41,7 @@ static void accents(Theme &t, bool dark) {
   t.onBlue = dark ? RGB(0x12, 0x1A, 0x26) : RGB(0xFF, 0xFF, 0xFF);
 }
 
-// AAFUGO's light look: white, as in all dmajorsound tools.
+// AAFugo's light look: white, as in all dmajorsound tools.
 static void buildLight() {
   Theme &t = g_theme;
   t.face = RGB(0xFF, 0xFF, 0xFF);
@@ -55,7 +55,7 @@ static void buildLight() {
   accents(t, false);
 }
 
-// AAFUGO's dark look: graphite, the color of the AAFUGO icon.
+// AAFugo's dark look: graphite, the color of the AAFugo icon.
 static void buildDark() {
   Theme &t = g_theme;
   t.face = RGB(0x20, 0x21, 0x25);

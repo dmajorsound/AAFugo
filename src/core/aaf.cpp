@@ -872,7 +872,7 @@ bool extractChannel(const std::string &src, const WavData &w, int ch, const std:
 // The header of a mono PCM WAV file: RIFF, "fmt " and "data" chunk heads, 44 bytes. With
 // `bext`, a Broadcast WAV "bext" chunk goes between "fmt " and "data": it carries the time
 // reference (samples since midnight), so Pro Tools and Nuendo can spot a linked file to its
-// original time stamp, and AAFUGO as the originator.
+// original time stamp, and AAFugo as the originator.
 Bytes monoWavHeader(int rate, int bits, uint64_t frames, bool bext = false, uint64_t timeRef = 0,
                     const std::string &description = "") {
   int nb = bits / 8;
@@ -899,7 +899,7 @@ Bytes monoWavHeader(int rate, int bits, uint64_t frames, bool bext = false, uint
       for (size_t i = 0; i < len && i < v.size(); i++) b[at + i] = v[i];
     };
     text(0, 256, description);
-    text(256, 32, "AAFUGO");
+    text(256, 32, "AAFugo");
     std::time_t t = std::time(nullptr);
     char date[16], clock[16];
     std::strftime(date, sizeof date, "%Y-%m-%d", std::localtime(&t));
@@ -1236,8 +1236,8 @@ AafSummary writeAaf(const Session &sessionIn, const std::string &path, const Aaf
       comp->vec(0x4406, "UserComments").objs.push_back(t);
     };
     char b[160];
-    snprintf(b, sizeof b, "Exported from REAPER with AAFUGO. Start %s, %d Hz, %g fps.", s.tc(0).c_str(), sr, s.fps);
-    comment("AAFUGO", b);
+    snprintf(b, sizeof b, "Exported from REAPER with AAFugo. Start %s, %d Hz, %g fps.", s.tc(0).c_str(), sr, s.fps);
+    comment("AAFugo", b);
     auto list = [](const std::vector<Plugin> &fx) {
       std::string r;
       for (auto &p : fx) r += (r.empty() ? "" : "; ") + p.name + (p.bypassed ? " (bypassed)" : "");

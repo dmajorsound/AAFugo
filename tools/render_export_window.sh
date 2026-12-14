@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds tests/render_export_window.cpp on Linux and draws the AAFUGO windows (terminal, export window, boarding
+# Builds tests/render_export_window.cpp on Linux and draws the AAFugo windows (terminal, export window, boarding
 # pass) as SVG pictures, light and dark, from a
 # REAPER session, without REAPER. The pictures land in the given folder (default: ./window-preview).
 #   tools/render_export_window.sh <session.rpp> [output folder]
