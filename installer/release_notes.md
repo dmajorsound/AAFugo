@@ -10,7 +10,7 @@
 
 AAFUGO hands a REAPER session to the mixer.
 
-**Beta 0.2.5** – fix: a fade that overlaps a crossfade in REAPER (for example a short item with a crossfade at its start and a fade-out over its whole length) is now shortened so that it fits next to the crossfade. Pro Tools turned such a fade into a hard cut before ("improperly constructed audio dissolve; substituting a cut"). Pre-Flight tells you which fades were shortened. Since 0.2.4: every export opens a small **export window** first: choose the **folder** and the **file name**, **embedded or linked audio** (linked: mono BWF files in *<name> Audio Files* next to the AAF), **copy the video** along, and the **guide mix** on or off. The **stereo guide mix** ends exactly with the video, to the sample. Pro Tools track names keep umlauts and their .L/.R endings whole. The AAF opens in Pro Tools and Nuendo. Everything is in **Extensions › dmajorsound › AAFUGO** (shared with OLAAF):
+**Beta 0.3.0** – the new AAFUGO windows, drawn in the OLAAF look (System, Dark or Light: click the AAFUGO mark). Every export now starts in the **Terminal**: a departures board with the destinations (Pro Tools AAF, Nuendo / Cubase AAF, DAWproject), your session's start timecode as the gate, the session's facts and the Pre-Flight notes. **Check in** opens the **export window**: pick the tracks, embedded or linked audio, render or keep items with take FX, pitch or playrate, the guide mix, the video copy, the folder and the file name. At the end a **boarding pass** shows what went out: tracks, clips, fades, crossfades and clip gains on board, the files written, and **Show in Finder**. AAFUGO also keeps a **log**: serious problems blink red in the footer, and a click saves the log or opens a mail to support@dmajorsound.com (nothing is sent without you). From 0.2.5: a fade that overlaps a crossfade is shortened to fit, so Pro Tools no longer turns it into a hard cut. Everything is in **Extensions › dmajorsound › AAFUGO** (shared with OLAAF):
 - **Export AAF for Pro Tools…** and **Export AAF for Nuendo / Cubase…** – audio embedded, fades and crossfades, clip gain, track volume and pan including automation, BWF timecode, the item channel modes (mono, left, right, reverse). Stereo goes out as mono pairs NAME.L / NAME.R, the way Pro Tools and Nuendo exchange it. Plugins are listed as comments.
 - Items with take FX, pitch or playrate can be rendered first (your session stays as it is).
 - **Export DAWproject…** – Nuendo/Cubase 14+, Studio One, Bitwig, with folders, plugins and colors.
@@ -18,7 +18,7 @@ AAFUGO hands a REAPER session to the mixer.
 - **Read manual** – opens the online manual.
 - **Updates:** when a new version is out, the AAFUGO menu shows it (with a dot) and downloads and opens the installer.
 
-By default everything goes into the folder *AAFUGO export* next to your project. The boarding-pass dialog, the Verified stamp and the Flight Report follow in the next version.
+By default everything goes into the folder *AAFUGO export* next to your project. The Verified stamp (reading the AAF back) and the Flight Report follow in a later version.
 
 ### Download
 - **Mac** (Apple Silicon and Intel): `AAFUGO-VERSION-mac.dmg` below
