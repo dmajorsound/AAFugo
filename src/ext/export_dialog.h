@@ -1,4 +1,4 @@
-// AAFUGO - session export for REAPER
+// AAFugo - session export for REAPER
 // Copyright (C) 2026 dmajorsound. Licensed under the GNU GPL v2 or later.
 //
 // The export window: what the session is exported for (Pro Tools or Nuendo / Cubase, as AAF or DAWproject), which
@@ -61,7 +61,7 @@ struct ExportChoice {
   bool copyVideo = false;
   bool guide = true;
 
-  // Called when the user picks another look with a click on the AAFUGO mark ("system", "dark" or "light").
+  // Called when the user picks another look with a click on the AAFugo mark ("system", "dark" or "light").
   std::function<void(const char *look)> saveLook;
 
   // The derived facts of the chosen target.

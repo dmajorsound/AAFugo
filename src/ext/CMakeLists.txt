@@ -1,6 +1,6 @@
-# AAFUGO REAPER extension: reaper_aafugo.dll / .dylib / .so
+# AAFugo REAPER extension: reaper_aafugo.dll / .dylib / .so
 
-# The AAFUGO windows (terminal, export window, boarding pass) are drawn by hand on a shared base
+# The AAFugo windows (terminal, export window, boarding pass) are drawn by hand on a shared base
 # (ui_kit) with the drawing pieces they share with OLAAF: the look's colors (theme), smooth rounded
 # shapes (round), the dmajorsound mark (logo) and the embedded fonts Mulish and Red Hat Mono (fonts,
 # fonts_data on Windows and Mac).

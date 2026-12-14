@@ -8,7 +8,7 @@ if(APPLE)
   set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "")
 endif()
 
-# ---- AAFUGO core: session model, non-audio sorting, writers
+# ---- AAFugo core: session model, non-audio sorting, writers
 add_library(aafugo_core STATIC
   src/core/session.cpp
   src/core/zip.cpp

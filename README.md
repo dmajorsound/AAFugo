@@ -1,4 +1,4 @@
-# AAFUGO – Session Export for REAPER
+# AAFugo – Session Export for REAPER
 
 Free REAPER extension by dmajorsound: exports a REAPER session for the mixer, as AAF (Pro Tools,
 Nuendo/Cubase, Logic, Resolve/Fairlight) or DAWproject, with a Pre-Flight check, non-audio items

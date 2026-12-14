@@ -1,4 +1,4 @@
-// AAFUGO - session export for REAPER
+// AAFugo - session export for REAPER
 // Copyright (C) 2026 dmajorsound. Licensed under the GNU GPL v2 or later.
 //
 // Rounded shapes, smooth on every system (GDI+ on Windows, Core Graphics through SWELL on macOS).

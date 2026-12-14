@@ -1,8 +1,8 @@
-// AAFUGO - session export for REAPER
+// AAFugo - session export for REAPER
 // Copyright (C) 2026 dmajorsound. Licensed under the GNU GPL v2 or later.
 //
 // Colors shared by the dialog and the progress window, taken from the REAPER theme, plus the UTF-8 text helpers every
-// window of AAFUGO uses to draw and set text.
+// window of AAFugo uses to draw and set text.
 
 #pragma once
 #ifdef _WIN32
@@ -17,7 +17,7 @@
 
 namespace aafugo {
 
-// Text in AAFUGO is UTF-8. Windows needs it as UTF-16 (the plain DrawText / SetWindowText take the ANSI code page and
+// Text in AAFugo is UTF-8. Windows needs it as UTF-16 (the plain DrawText / SetWindowText take the ANSI code page and
 // turn "–", "·", "▾" into garbage); macOS / Linux (SWELL) take UTF-8 directly.
 #ifdef _WIN32
 // Converts UTF-8 to UTF-16 for the Windows API.
@@ -61,7 +61,7 @@ inline std::string uiGetText(HWND h) {
 }
 #endif
 
-// The colors every AAFUGO window draws with:
+// The colors every AAFugo window draws with:
 //   face      the window's background
 //   panel     boxes and fields on it (the track list, the text fields)
 //   soft      the groove behind a row of choices, and quiet fills
@@ -75,13 +75,13 @@ struct Theme {
 };
 
 // The colors of the System look come from REAPER's current theme: get(key) returns REAPER's color for a theme key
-// (GetThemeColor) or -1. Missing keys fall back to AAFUGO's own dark look.
+// (GetThemeColor) or -1. Missing keys fall back to AAFugo's own dark look.
 void setThemeFromReaper(int (*get)(const char *key));
 
-// Sets the look chosen with a click on the AAFUGO mark: 0 System (REAPER's theme colors), 1 Dark, 2 Light.
+// Sets the look chosen with a click on the AAFugo mark: 0 System (REAPER's theme colors), 1 Dark, 2 Light.
 void setThemeMode(int mode);
 
-// Returns the look chosen with a click on the AAFUGO mark.
+// Returns the look chosen with a click on the AAFugo mark.
 int themeMode();
 
 // True when the background is dark (text and tints follow it).

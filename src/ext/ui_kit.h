@@ -1,8 +1,8 @@
-// AAFUGO - session export for REAPER
+// AAFugo - session export for REAPER
 // Copyright (C) 2026 dmajorsound. Licensed under the GNU GPL v2 or later.
 //
-// What every AAFUGO window shares: drawing in layout pixels (Gfx), the controls (check boxes, rows of choices,
-// buttons), the bar on top with the AAFUGO mark and its look menu, the footer with the update note and the dmajorsound
+// What every AAFugo window shares: drawing in layout pixels (Gfx), the controls (check boxes, rows of choices,
+// buttons), the bar on top with the AAFugo mark and its look menu, the footer with the update note and the dmajorsound
 // mark, and a window procedure that zooms the layout to the window, finds clicks and runs the timers.
 //
 // A window is designed at a fixed size (W x H layout pixels) and zoomed to its real size, so it grows with the
@@ -38,7 +38,7 @@ inline COLORREF rgbToRef(uint32_t c) {
   return RGB((c >> 16) & 255, (c >> 8) & 255, c & 255);
 }
 
-// The colors of the AAFUGO icon, the same in every look.
+// The colors of the AAFugo icon, the same in every look.
 const COLORREF kTile = RGB(0x20, 0x21, 0x25), kTileEdge = RGB(0x3A, 0x3B, 0x41), kWhite = RGB(0xFF, 0xFF, 0xFF);
 
 // What the shared parts of a window do when clicked. A window's own ids start at 1 and stay below these.
@@ -94,7 +94,7 @@ struct Gfx {
 // "…" when the text does not fit.
 std::vector<std::string> fitLines(const Gfx &g, HFONT f, const std::string &text, double width, int maxLines);
 
-// Shortens a path in the middle ("/Users/bernd/…/AAFUGO export") until it fits `width`.
+// Shortens a path in the middle ("/Users/bernd/…/AAFugo export") until it fits `width`.
 std::string fitPath(const Gfx &g, HFONT f, const std::string &path, double width);
 
 // Lets the user pick a folder, starting at `start`. Returns false when they cancel.
@@ -112,7 +112,7 @@ struct Seg {
   bool enabled = true;
 };
 
-// The base of every AAFUGO window: its size, zoom, clickable areas, what the mouse is over, the look menu, the
+// The base of every AAFugo window: its size, zoom, clickable areas, what the mouse is over, the look menu, the
 // update note and the fonts. A window fills in paintBody and onClick, and the rest when it needs them.
 class Window {
  public:
@@ -120,7 +120,7 @@ class Window {
 
   // The design size in layout pixels, and the window title.
   double W = 880, H = 664;
-  std::string title = "AAFUGO";
+  std::string title = "AAFugo";
 
   // Called with "system", "dark" or "light" when the user picks another look.
   std::function<void(const char *look)> saveLook;
@@ -156,8 +156,8 @@ class Window {
   int hoverId = H_NONE, hoverIdx = -1;
   std::string tip;  // the hint for what the mouse is over
   bool lookMenu = false;
-  std::string updTag, updUrl;         // a newer AAFUGO on GitHub
-  int logErrors = 0, logSerious = 0;  // errors in AAFUGO's log since REAPER started, and the serious ones
+  std::string updTag, updUrl;         // a newer AAFugo on GitHub
+  int logErrors = 0, logSerious = 0;  // errors in AAFugo's log since REAPER started, and the serious ones
   bool blinkOn = true;
   int updPolls = 0;
   DWORD menuTick = 0;  // when the update note's menu closed (its right-click must not open it again)
@@ -195,7 +195,7 @@ class Window {
   // Called after the user picked another look (a window with real controls repaints them here).
   virtual void onLookChanged() {}
 
-  // The text on the right of the top bar, and the quiet line after the AAFUGO name.
+  // The text on the right of the top bar, and the quiet line after the AAFugo name.
   virtual std::string topRight() { return ""; }
   virtual std::string topCaption() { return ""; }
 

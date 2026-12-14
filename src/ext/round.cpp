@@ -1,4 +1,4 @@
-// AAFUGO - session export for REAPER
+// AAFugo - session export for REAPER
 // Copyright (C) 2026 dmajorsound. Licensed under the GNU GPL v2 or later.
 //
 // Smooth rounded shapes and polygons (see round.h), in three versions: GDI+ on Windows, Core Graphics on macOS, and

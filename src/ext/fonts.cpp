@@ -1,4 +1,4 @@
-// AAFUGO - session export for REAPER
+// AAFugo - session export for REAPER
 // Copyright (C) 2026 dmajorsound. Licensed under the GNU GPL v2 or later.
 //
 // Registers the embedded UI fonts for this process (see fonts.h). On Windows they are added from memory with
@@ -43,7 +43,7 @@ static bool registerFonts() {
     if (cg) {
       CFErrorRef err = NULL;
       // Already registered (OLAAF, which embeds the same fonts, or another
-      // AAFUGO instance in this process) counts as success.
+      // AAFugo instance in this process) counts as success.
       if (CTFontManagerRegisterGraphicsFont(cg, &err))
         ok++;
       else if (err) {

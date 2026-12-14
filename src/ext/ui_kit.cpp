@@ -1,7 +1,7 @@
-// AAFUGO - session export for REAPER
+// AAFugo - session export for REAPER
 // Copyright (C) 2026 dmajorsound. Licensed under the GNU GPL v2 or later.
 //
-// The pieces every AAFUGO window shares (see ui_kit.h): drawing, controls, the top bar, the footer, the look menu,
+// The pieces every AAFugo window shares (see ui_kit.h): drawing, controls, the top bar, the footer, the look menu,
 // the update note and the window procedure.
 //
 // On Mac and Linux, SWELL (the Windows-like layer REAPER provides there) builds the empty window from the resource
@@ -37,7 +37,7 @@ extern char **environ;
 // SWELL's resource macros are not C++ statements, so clang-format leaves this block as it is.
 // clang-format off
 SWELL_DEFINE_DIALOG_RESOURCE_BEGIN(IDD_AAFUGO_WINDOW, SWELL_DLG_WS_FLIPPED | SWELL_DLG_WS_NOAUTOSIZE | SWELL_DLG_WS_OPAQUE | SWELL_DLG_WS_RESIZABLE,
-                                   "AAFUGO", 880, 664, 1.0)
+                                   "AAFugo", 880, 664, 1.0)
 BEGIN
 END
 SWELL_DEFINE_DIALOG_RESOURCE_END(IDD_AAFUGO_WINDOW)
@@ -295,9 +295,9 @@ bool pickFolder(HWND hwnd, const char *title, const std::string &start, std::str
 // Shows a short message over a window.
 void tell(HWND hwnd, const std::string &msg) {
 #ifdef _WIN32
-  MessageBoxW(hwnd, uiWide(msg.c_str()).c_str(), L"AAFUGO", MB_OK);
+  MessageBoxW(hwnd, uiWide(msg.c_str()).c_str(), L"AAFugo", MB_OK);
 #else
-    MessageBox(hwnd, msg.c_str(), "AAFUGO", MB_OK);
+    MessageBox(hwnd, msg.c_str(), "AAFugo", MB_OK);
 #endif
 }
 
@@ -421,7 +421,7 @@ void Window::label(const Gfx &g, const std::string &text, double x, double t, do
   g.text(fBold, kInk, text, x, t, r, t + 18, DT_LEFT);
 }
 
-// Draws the AAFUGO icon as a tile of `size` at x, y: a paper plane with sound circles at its nose taking off over two
+// Draws the AAFugo icon as a tile of `size` at x, y: a paper plane with sound circles at its nose taking off over two
 // clips, on graphite. Drawn from the icon's 120 x 120 artwork.
 void Window::paintIcon(const Gfx &g, double x, double y, double size) {
   const double k = size / 120;
@@ -467,17 +467,17 @@ HWND Window::makeEdit(int id) {
 // the right.
 void Window::paintTop(const Gfx &g) {
   const double L = 24, mid = 32;
-  double nx = L + 44, wordR = nx + g.width(fWord, "AAFUGO");
+  double nx = L + 44, wordR = nx + g.width(fWord, "AAFugo");
   if (lookMenu || hovered(H_LOOK))
     g.rbox(L - 6, mid - 22, wordR + 8, mid + 22, 8, lookMenu ? kBlueLine : kEdge, lookMenu ? kBlueSoft : kSoft);
   addHit(g, L - 6, mid - 22, wordR + 8, mid + 22, H_LOOK, 0,
-         "The look of AAFUGO: System (your REAPER theme), Dark or Light.");
+         "The look of AAFugo: System (your REAPER theme), Dark or Light.");
   paintIcon(g, L, mid - 16, 32);
 
-  // "AAF" in blue, "UGO" in the text color, and the version under it.
+  // "AAF" in blue, "ugo" in the text color, and the version under it.
   double aw = g.width(fWord, "AAF");
   g.text(fWord, kBlue, "AAF", nx, mid - 19, nx + aw + 2, mid + 7, DT_LEFT);
-  g.text(fWord, kInk, "UGO", nx + aw, mid - 19, wordR + 4, mid + 7, DT_LEFT);
+  g.text(fWord, kInk, "ugo", nx + aw, mid - 19, wordR + 4, mid + 7, DT_LEFT);
   g.text(fTiny, kMute, "V " AAFUGO_VERSION_STRING, nx + 1, mid + 6, wordR + 40, mid + 20, DT_LEFT);
 
   g.text(fBody, kMute, topCaption(), wordR + 22, mid - 10, W / 2 + 60, mid + 10, DT_LEFT);
@@ -494,27 +494,27 @@ std::string Window::updateText(std::string *hint) {
   int dl = updateDownloadState(&prog, &path, &err);
   bool direct = !updateAssetUrl().empty();  // an installer for this system on GitHub
   if (dl == 1) {
-    *hint = "AAFUGO " + v + " is coming from GitHub into " + updateFolder() + ".";
+    *hint = "AAFugo " + v + " is coming from GitHub into " + updateFolder() + ".";
     return prog >= 0 ? fmt("Downloading %s \xe2\x80\xa6 %d%%", v.c_str(), (int)(prog * 100 + 0.5))
                      : "Downloading " + v + " \xe2\x80\xa6";
   }
   if (dl == 2) {
     *hint =
-        "AAFUGO " + v + " is in " + updateFolder() + ". Click to install it (quit REAPER first). Right-click for more.";
+        "AAFugo " + v + " is in " + updateFolder() + ". Click to install it (quit REAPER first). Right-click for more.";
     return v + " downloaded";
   }
   if (dl == 3) {
-    *hint = "AAFUGO " + v + " could not be downloaded (" + err + "). Click to try again.";
+    *hint = "AAFugo " + v + " could not be downloaded (" + err + "). Click to try again.";
     return "Download failed";
   }
-  *hint = direct ? "AAFUGO " + v +
+  *hint = direct ? "AAFugo " + v +
                        " is out. Click to download and install it. Right-click: download only, the download folder, "
                        "what's new."
-                 : "AAFUGO " + v + " is out. Click to open the download page.";
+                 : "AAFugo " + v + " is out. Click to open the download page.";
   return v + " is out";
 }
 
-// Draws the footer: the version on the left, and on the right the note about a newer AAFUGO (a light red dot that
+// Draws the footer: the version on the left, and on the right the note about a newer AAFugo (a light red dot that
 // blinks), dmajorsound.com and the dmajorsound mark.
 void Window::paintFooter(const Gfx &g) {
   const double t = footerTop(), b = H, mid = (t + b) / 2;
@@ -522,7 +522,7 @@ void Window::paintFooter(const Gfx &g) {
   const std::string ver = "V " AAFUGO_VERSION_STRING " \xc2\xb7 developed with AI assistance";
   g.text(fTiny, kMute, ver, 24, t, W / 2, b, DT_LEFT);
 
-  // Errors in AAFUGO's log, next to the version: red with a blinking dot when one is serious, else quiet grey text
+  // Errors in AAFugo's log, next to the version: red with a blinking dot when one is serious, else quiet grey text
   // that does not distract. A click saves or sends the log.
   if (logErrors > 0) {
     double x = 24 + g.width(fTiny, ver) + 18;
@@ -536,7 +536,7 @@ void Window::paintFooter(const Gfx &g) {
       g.rbox(x, mid - 3.5, x + 7, mid + 3.5, 3.5, dot, kFace);
     g.text(fTiny, logSerious ? kRed : kMute, note, x + 13, t, x + 13 + g.width(fTiny, note) + 4, b, DT_LEFT);
     addHit(g, x - 4, t + 4, x + 17 + g.width(fTiny, note), b - 4, H_LOG, 0,
-           logSerious ? "AAFUGO ran into a serious problem. Click to save the log as a file or to send it to "
+           logSerious ? "AAFugo ran into a serious problem. Click to save the log as a file or to send it to "
                         "support@dmajorsound.com."
                       : "Something did not work (see the log). Click to save the log or to send it to "
                         "support@dmajorsound.com.");
@@ -559,10 +559,10 @@ void Window::paintFooter(const Gfx &g) {
   addHit(g, x - 4, t + 4, right + 4, b - 4, H_UPDATE, 0, hint);
 }
 
-// Draws the look menu under the AAFUGO mark: System, Dark and Light, each with a word about it.
+// Draws the look menu under the AAFugo mark: System, Dark and Light, each with a word about it.
 void Window::paintLookMenu(const Gfx &g) {
   static const char *names[3] = {"System", "Dark", "Light"};
-  static const char *tips[3] = {"Follows the colors of your REAPER theme.", "AAFUGO's own dark look.",
+  static const char *tips[3] = {"Follows the colors of your REAPER theme.", "AAFugo's own dark look.",
                                 "A white interface."};
   const double l = 18, r = l + 300, t = 56, rh = 44, b = t + 12 + 3 * rh;
   g.rfill(l, t + 3, r + 2, b + 5, 12, mixColor(kFace, RGB(0, 0, 0), darkTheme() ? 0.40 : 0.08));  // a soft shadow
@@ -686,7 +686,7 @@ void Window::logMenu(POINT screen) {
   DestroyMenu(m);
   if (cmd == 1) {
     std::string dir;
-    if (!pickFolder(hwnd, "AAFUGO: choose where the log is saved", updateFolder(), &dir)) return;
+    if (!pickFolder(hwnd, "AAFugo: choose where the log is saved", updateFolder(), &dir)) return;
     std::string copy = logSaveCopy(dir);
     if (copy.empty()) {
       tell(hwnd, "The log could not be saved in " + dir + ".");
@@ -739,7 +739,7 @@ void Window::updateMenu(POINT screen) {
     revealInFileBrowser(path);
   else if (cmd == 5) {
     std::string p;
-    if (pickFolder(hwnd, "AAFUGO: choose where updates are downloaded to", updateFolder(), &p))
+    if (pickFolder(hwnd, "AAFugo: choose where updates are downloaded to", updateFolder(), &p))
       setUpdateFolder(p, true);
   } else if (cmd == 6)
     openWebPage(updUrl);
@@ -810,7 +810,7 @@ INT_PTR Window::handle(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
       uiSetText(hwnd, title.c_str());
       onInit();
       layoutZoom();
-      SetTimer(hwnd, kUpdTimer, 1000, NULL);  // is there a newer AAFUGO?
+      SetTimer(hwnd, kUpdTimer, 1000, NULL);  // is there a newer AAFugo?
       logErrors = logErrorCount();            // errors in the log show in the footer,
       logSerious = logSeriousCount();         // and blink only when one is serious
       if (logSerious) SetTimer(hwnd, kBlinkTimer, 700, NULL);
@@ -972,7 +972,7 @@ bool Window::run(HWND parent) {
   dt.t.style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | DS_MODALFRAME;
   dt.t.cx = (short)(W / 2);
   dt.t.cy = (short)(H / 2);
-  wcscpy(dt.title, L"AAFUGO");
+  wcscpy(dt.title, L"AAFugo");
   DialogBoxIndirectParamW(g_uiModule, &dt.t, parent, (DLGPROC)windowProc, (LPARAM)this);
 #else
     DialogBoxParam(g_uiModule, MAKEINTRESOURCE(IDD_AAFUGO_WINDOW), parent, windowProc, (LPARAM)this);

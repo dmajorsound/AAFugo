@@ -1,4 +1,4 @@
-// AAFUGO - session export for REAPER
+// AAFugo - session export for REAPER
 // Copyright (C) 2026 dmajorsound. Licensed under the GNU GPL v2 or later.
 //
 // Renders the export window to SVG without REAPER, to check the layout (the same way OLAAF checks its windows).
@@ -246,7 +246,7 @@ int main(int argc, char **argv) {
   c.nonAudioLine = s.nonaudio.empty() ? "" : "1 video item stays in REAPER, not exported.";
   c.names[0] = "SpottingDemo_ProTools";
   c.names[1] = c.names[2] = "SpottingDemo_Nuendo-Cubase";
-  c.folder = "/Users/bernd/Documents/REAPER/03 - SpottingDemo/AAFUGO export";
+  c.folder = "/Users/bernd/Documents/REAPER/03 - SpottingDemo/AAFugo export";
   c.hasVideo = true;
   c.videoInfo = "SpottingDemo_Picture.mp4 \xc2\xb7 18 MB";
   c.linked = state.find("linked") != std::string::npos;

@@ -1,4 +1,4 @@
-"""Draw the AAFUGO disk image background (640 x 420 and @2x), same layout as OLAAF's installer/mac_dmg.
+"""Draw the AAFugo disk image background (640 x 420 and @2x), same layout as OLAAF's installer/mac_dmg.
 
 usage: python3 make_background.py <IBM Plex font dir> <out dir>
 """
@@ -7,7 +7,7 @@ import sys
 
 from PIL import Image, ImageDraw, ImageFont
 
-NAME = "AAFUGO"
+NAME = "AAFugo"
 SUBTITLE = "Session Export for Reaper"
 BLUE = (76, 147, 220)
 INK = (30, 30, 30)
@@ -24,7 +24,7 @@ FOOT = "Quit REAPER first. The installer is free and not signed by Apple, so mac
 
 
 def icon(d, x, y, size, s):
-    """The AAFUGO icon (installer/icon_art.py) pasted at (x, y)."""
+    """The AAFugo icon (installer/icon_art.py) pasted at (x, y)."""
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
     from icon_art import icon as art
     ic = art(size * s)

@@ -1,7 +1,7 @@
-// AAFUGO - session export for REAPER
+// AAFugo - session export for REAPER
 // Copyright (C) 2026 dmajorsound. Licensed under the GNU GPL v2 or later.
 //
-// Is there a newer AAFUGO? Asks GitHub once per REAPER session, in the background, and gives up
+// Is there a newer AAFugo? Asks GitHub once per REAPER session, in the background, and gives up
 // quietly when there is no connection or no answer within a few seconds.
 
 #pragma once
@@ -13,8 +13,8 @@ namespace aafugo {
 void updateCheckStart();
 // 0 still asking, 1 a newer release (tag and page filled in), 2 nothing newer or no answer
 int updateCheckState(std::string *tag, std::string *url);
-// The newer release's installer for this system, straight from GitHub: AAFUGO-x.y.z-mac.dmg on macOS,
-// AAFUGO-x.y.z-win64.exe on Windows. "" when there is none (Linux): then the release page is the way.
+// The newer release's installer for this system, straight from GitHub: AAFugo-x.y.z-mac.dmg on macOS,
+// AAFugo-x.y.z-win64.exe on Windows. "" when there is none (Linux): then the release page is the way.
 std::string updateAssetUrl();
 // where downloads go: the folder chosen once (kept by the host), else Downloads in the home folder
 std::string updateFolder();

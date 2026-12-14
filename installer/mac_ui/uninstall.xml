@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <installer-gui-script minSpecVersion="2">
-    <title>Uninstall AAFUGO</title>
+    <title>Uninstall AAFugo</title>
     <organization>com.dmajorsound</organization>
     <background file="background.tiff" alignment="bottomleft" scaling="none"/>
     <background-darkAqua file="background-darkAqua.tiff" alignment="bottomleft" scaling="none"/>
@@ -10,7 +10,7 @@
     <choices-outline>
         <line choice="default"/>
     </choices-outline>
-    <choice id="default" title="Uninstall AAFUGO">
+    <choice id="default" title="Uninstall AAFugo">
         <pkg-ref id="com.dmajorsound.aafugo.uninstall"/>
     </choice>
     <pkg-ref id="com.dmajorsound.aafugo.uninstall" version="0.3.0" onConclusion="none">aafugo-uninstall-component.pkg</pkg-ref>

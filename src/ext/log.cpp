@@ -1,7 +1,7 @@
-// AAFUGO - session export for REAPER
+// AAFugo - session export for REAPER
 // Copyright (C) 2026 dmajorsound. Licensed under the GNU GPL v2 or later.
 //
-// AAFUGO's log (see log.h). All paths are UTF-8.
+// AAFugo's log (see log.h). All paths are UTF-8.
 
 #include "log.h"
 
@@ -39,7 +39,7 @@ const std::uintmax_t kMaxLog = 512 * 1024, kKeepLog = 256 * 1024;
 // The support address: fixed, the mail link is built only from it and plain text.
 const char *kSupport = "support@dmajorsound.com";
 
-// The system AAFUGO runs on, for the log and the mail.
+// The system AAFugo runs on, for the log and the mail.
 const char *systemName() {
 #if defined(_WIN32)
   return "Windows";
@@ -129,9 +129,9 @@ void logInit(const std::string &folder) {
   g_log = dir / "aafugo.log";
   g_marker = dir / "aafugo.running";
   trim();
-  write("INFO  ", std::string("AAFUGO ") + AAFUGO_VERSION_STRING + " started on " + systemName() + ".");
+  write("INFO  ", std::string("AAFugo ") + AAFUGO_VERSION_STRING + " started on " + systemName() + ".");
 
-  // A marker left from last time: REAPER did not quit normally while AAFUGO was loaded.
+  // A marker left from last time: REAPER did not quit normally while AAFugo was loaded.
   if (fs::exists(g_marker, ec))
     logError("The last REAPER session did not end normally (REAPER crashed or was force-quit).", true);
   std::ofstream(g_marker, std::ios::binary | std::ios::trunc) << now(true) << "\n";
@@ -173,16 +173,16 @@ void logAcknowledge() {
 // Copies the log into a folder of the user's choice (see log.h).
 std::string logSaveCopy(const std::string &folder) {
   std::error_code ec;
-  fs::path to = fs::u8path(folder) / fs::u8path("AAFUGO log " + now(false) + ".txt");
+  fs::path to = fs::u8path(folder) / fs::u8path("AAFugo log " + now(false) + ".txt");
   fs::copy_file(g_log, to, fs::copy_options::overwrite_existing, ec);
   return ec ? "" : to.u8string();
 }
 
 // Opens a mail to support with the subject and a note to attach the log (see log.h).
 void logOpenSupportMail(const std::string &attachPath) {
-  std::string subject = std::string("AAFUGO ") + AAFUGO_VERSION_STRING + " log (" + systemName() + ")";
+  std::string subject = std::string("AAFugo ") + AAFUGO_VERSION_STRING + " log (" + systemName() + ")";
   std::string body =
-      "Hello dmajorsound,\n\nAAFUGO ran into a problem. What I did:\n\n\n"
+      "Hello dmajorsound,\n\nAAFugo ran into a problem. What I did:\n\n\n"
       "Please attach the log file before sending. It is open in a window next to this mail:\n" +
       attachPath + "\n";
   openMailLink(std::string("mailto:") + kSupport + "?subject=" + urlEncode(subject) + "&body=" + urlEncode(body));

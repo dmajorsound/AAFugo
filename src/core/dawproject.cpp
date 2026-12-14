@@ -1,4 +1,4 @@
-// AAFUGO - session export for REAPER
+// AAFugo - session export for REAPER
 // Copyright (C) 2026 dmajorsound. Licensed under the GNU GPL v2 or later.
 
 #include "dawproject.h"
@@ -187,7 +187,7 @@ ExportSummary writeDawProject(const Session &s, const std::string &outPath) {
   // X collects project.xml line by line. Tempo and time signature are required by the
   // format but do not matter for a post session, so they get neutral defaults.
   std::vector<std::string> X = {"<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>",
-                                "<Project version=\"1.0\">", "  <Application name=\"AAFUGO\" version=\"0.1\"/>",
+                                "<Project version=\"1.0\">", "  <Application name=\"AAFugo\" version=\"0.1\"/>",
                                 "  <Transport>"};
   X.push_back(
       "    <Tempo " +
@@ -414,7 +414,7 @@ ExportSummary writeDawProject(const Session &s, const std::string &outPath) {
   std::string xml;
   for (auto &l : X) xml += l + "\n";
   char m[512];
-  std::snprintf(m, sizeof m, "  <Comment>Exported from REAPER with AAFUGO. Start %s, %d Hz, %g fps.</Comment>\n",
+  std::snprintf(m, sizeof m, "  <Comment>Exported from REAPER with AAFugo. Start %s, %d Hz, %g fps.</Comment>\n",
                 s.tc(0).c_str(), s.sampleRate, s.fps);
   std::string meta = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<MetaData>\n  <Title>" +
                      esc(s.name) + "</Title>\n" + m + "</MetaData>\n";
