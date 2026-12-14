@@ -4,7 +4,7 @@
 // The terminal (see terminal.h). It is an AAFUGO window (see ui_kit.h): the top bar, the footer, the look menu and the
 // update note come from there. This file paints the departures board, the session's facts and the announcements.
 //
-// The board is dark in every look, like a real one: white letters on flaps for the destination, amber for the time and
+// The board is dark in every look, like a real one: white letters on flaps for the destination, blue for the time and
 // the gate, green for the flight that is boarding.
 
 #include "terminal.h"
@@ -38,7 +38,7 @@ using namespace ui;
 const COLORREF kBoard = RGB(0x16, 0x17, 0x1A), kBoardEdge = RGB(0x2C, 0x2E, 0x34), kBoardRow = RGB(0x22, 0x25, 0x2B),
                kBoardHover = RGB(0x1C, 0x1E, 0x22), kFlap = RGB(0x2A, 0x2D, 0x33), kFlapCut = RGB(0x12, 0x13, 0x15),
                kBoardText = RGB(0xF2, 0xF3, 0xF5), kBoardMute = RGB(0x8A, 0x8D, 0x96),
-               kBoardAmber = RGB(0xF5, 0xB8, 0x3D), kBoardGreen = RGB(0x6F, 0xD0, 0x8C);
+               kBoardBlue = RGB(0x6F, 0xAE, 0xEC), kBoardGreen = RGB(0x6F, 0xD0, 0x8C);
 
 // Every position below is in layout pixels of the 880 x 664 design.
 const double kL = 24, kR = 856;
@@ -137,7 +137,7 @@ class TerminalWindow : public Window {
     g.text(fFlap, kBoardText, "DEPARTURES", cTime + 32, kBoardT, cTime + 260, kBoardT + 38, DT_LEFT);
     g.text(fMonoSmall, kBoardMute, "AAFUGO TERMINAL \xc2\xb7 GATE = START TC", cGate - 140, kBoardT, kR - 90,
            kBoardT + 38, DT_RIGHT);
-    g.text(fFlap, kBoardAmber, clockText(), kR - 80, kBoardT, kR - 20, kBoardT + 38, DT_RIGHT);
+    g.text(fFlap, kBoardBlue, clockText(), kR - 80, kBoardT, kR - 20, kBoardT + 38, DT_RIGHT);
     g.fill(kL + 1, kBoardT + 38, kR - 1, kBoardT + 39, kBoardEdge);
 
     // The column names.
@@ -157,11 +157,11 @@ class TerminalWindow : public Window {
         g.rfill(kL + 8, tp + 8, kL + 11, bt - 8, 1.5, kBlue);
       } else if (hovered(H_FLIGHT, f.target))
         g.rfill(kL + 8, tp, kR - 8, bt, 8, kBoardHover);
-      g.text(fFlap, kBoardAmber, now, cTime, tp, cFlight - 8, bt, DT_LEFT);
+      g.text(fFlap, kBoardBlue, now, cTime, tp, cFlight - 8, bt, DT_LEFT);
       g.text(fMonoBold, kBoardText, f.number, cFlight, tp, cDest - 8, bt, DT_LEFT);
       flaps(g, f.dest, cDest, mid);
       g.text(fMonoBold, kBoardText, f.format, cFormat, tp, cGate - 8, bt, DT_LEFT);
-      g.text(fMonoBold, kBoardAmber, t.gate, cGate, tp, cStatus - 8, bt, DT_LEFT);
+      g.text(fMonoBold, kBoardBlue, t.gate, cGate, tp, cStatus - 8, bt, DT_LEFT);
       if (on) {
         g.disc(cStatus + 4, mid, 4, kBoardGreen);
         g.text(fMonoBold, kBoardGreen, "BOARDING", cStatus + 14, tp, kR - 16, bt, DT_LEFT);
