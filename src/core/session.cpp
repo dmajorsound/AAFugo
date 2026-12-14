@@ -557,7 +557,24 @@ static void preflight(Session &s, size_t nameLimit = 31) {
       if ((t.folderAutomation || !t.folderPans.empty()) && nf++ < 4) fold += (fold.empty() ? "" : ", ") + t.name;
     }
     if (nb) F.push_back({"warning", "Pan on stereo tracks stays out", bal});
-    if (nf) F.push_back({"warning", "Folder pan or automation stays out", fold + " - folder faders are included"});
+
+    // DaVinci Resolve reads the AAF but not its pan ("Mono Audio Pan is not supported"): the clips
+    // arrive in the middle, and the guide mix comes in as two mono tracks (Guide.L, Guide.R) that
+    // both sit in the middle too. Pro Tools, Nuendo and Cubase read the pan, so this is only a note.
+    std::string mono;
+    int nm = 0;
+    for (auto &t : s.tracks)
+      if (!t.isFolder && t.channels != 2 && (std::fabs(t.pan) > 1e-6 || !t.panEnv.empty()) && nm++ < 4)
+        mono += (mono.empty() ? "" : ", ") + t.name;
+    if (nm) {
+      std::snprintf(b, sizeof b, "Resolve leaves the pan of %d track%s out", nm, plural(nm));
+      F.push_back(
+          {"note", b,
+           mono + (nm > 4 ? " ..." : "") + " - set it by hand in Fairlight, and pan Guide.L / .R hard left and right"});
+    }
+    if (nf)
+      F.push_back({"warning", "Folder pan or automation stays out",
+                   fold + " - folder faders only with \"Add folder levels to the tracks\""});
     int cm = 0;
     for (auto &t : s.tracks)
       for (auto &c : t.clips)
@@ -670,6 +687,27 @@ Session parseRpp(const std::string &text, const std::string &path) {
     if (auto vp = tn.first("VOLPAN")) {
       tr.volume = numAt(vp, 1, 1.0);
       tr.pan = numAt(vp, 2, 0.0);
+    }
+
+    // An envelope that never moves (one point, or all points at the same value) is no automation:
+    // it sets the level or the pan for the whole track, so it takes the fader's or the knob's place.
+    // This way a folder with a flat envelope (say -24 dB on a dialog stem) is folded into its tracks
+    // like a fader, and a flat pan envelope at the center adds nothing to the AAF.
+    auto flat = [](const std::vector<EnvPoint> &pts, double *v) {
+      if (pts.empty()) return false;
+      for (auto &p : pts)
+        if (std::fabs(p.value - pts[0].value) > 1e-9) return false;
+      *v = pts[0].value;
+      return true;
+    };
+    double fv;
+    if (flat(tr.volEnv, &fv)) {
+      tr.volume = fv;
+      tr.volEnv.clear();
+    }
+    if (flat(tr.panEnv, &fv)) {
+      tr.pan = fv;
+      tr.panEnv.clear();
     }
 
     // Folder tracks have no audio of their own in the AAF, so their fader levels are folded
@@ -1023,6 +1061,27 @@ std::string sortNonAudio(const std::string &text, std::vector<std::pair<std::str
   std::string r;
   for (auto &l : out) r += l + "\n";
   return r;
+}
+
+// The folders whose level is not 0 dB, named with their level (see session.h). A folder with moving
+// automation is left out here: that never goes into the tracks.
+std::string folderLevelsText(const Session &s) {
+  std::string out;
+  int n = 0;
+  for (auto &t : s.tracks) {
+    if (!t.isFolder || !t.volEnv.empty() || std::fabs(t.volume - 1.0) < 1e-6) continue;
+    if (++n > 3) continue;
+    char b[64];
+    if (t.volume <= 0)
+      std::snprintf(b, sizeof b, " -inf dB");
+    else
+      std::snprintf(b, sizeof b, " %+.1f dB", 20 * std::log10(t.volume));
+    std::string db = b;
+    if (db.size() > 5 && db.compare(db.size() - 5, 5, ".0 dB") == 0) db = db.substr(0, db.size() - 5) + " dB";
+    out += (out.empty() ? "" : ", ") + t.name + db;
+  }
+  if (n > 3) out += " and " + std::to_string(n - 3) + " more";
+  return out;
 }
 
 }  // namespace aafugo

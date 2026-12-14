@@ -45,8 +45,9 @@ const int kMaxFiles = 4, kMaxNotes = 4;
 enum HitId { H_SHOW = 1, H_DONE, H_FILE };
 
 // The three-letter code and the name of each destination.
-const char *const kCodes[3] = {"PTX", "NUE", "DAW"};
-const char *const kNames[3] = {"Pro Tools", "Nuendo \xc2\xb7 Cubase", "DAWproject"};
+const char *const kCodes[kTargetCount] = {"PTX", "OTH", "DAW", "DVR"};
+const char *const kNames[kTargetCount] = {"Pro Tools", "Others (Nuendo, Audition, Logic)", "DAWproject",
+                                          "DaVinci Resolve"};
 
 // Today as "14 DEC".
 std::string dateText() {
@@ -67,7 +68,7 @@ class BoardingWindow : public Window {
  private:
   BoardingInfo &b;
 
-  int target() const { return std::max(0, std::min(2, b.target)); }
+  int target() const { return std::max(0, std::min(kTargetCount - 1, b.target)); }
   std::string topCaption() override { return "Export finished"; }
   std::string topRight() override { return b.sessionLine; }
 

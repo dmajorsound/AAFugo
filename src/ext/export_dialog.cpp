@@ -57,12 +57,13 @@ const int IDC_NAMEEDIT = 1001;
 
 // What a clickable area of this window does (the shared ones are in ui_kit.h).
 enum HitId {
-  H_TARGET = 1,  // idx 0 Pro Tools, 1 Nuendo / Cubase
+  H_TARGET = 1,  // idx 0 Pro Tools, 1 DaVinci Resolve, 2 Others: Nuendo/Cubase, Audition, Logic etc. (and DAWproject)
   H_FORMAT,      // idx 0 AAF, 1 DAWproject
   H_MEDIA,       // idx 0 embedded, 1 linked
   H_RENDER,      // idx 0 render first, 1 as they are
   H_GUIDE,       // the guide mix on or off
   H_VIDEO,       // the video copy on or off
+  H_FOLD,        // folder levels into the tracks, on or off
   H_TRACK,       // idx: the track's index in the list
   H_ALL,         // every track
   H_NOTRACKS,    // no track
@@ -186,10 +187,14 @@ class ExportWindow : public Window {
   void onClick(const Hit &h) override {
     switch (h.id) {
       case H_TARGET:
-        setTarget(h.idx == 0 ? kTargetProTools : c.target == kTargetDawProject ? kTargetDawProject : kTargetNuendo);
+        // idx 0 Pro Tools, 1 DaVinci Resolve, 2 Others (keeps DAWproject when that is the format)
+        setTarget(h.idx == 0   ? kTargetProTools
+                  : h.idx == 1 ? kTargetResolve
+                               : (c.target == kTargetDawProject ? kTargetDawProject : kTargetNuendo));
         break;
       case H_FORMAT:
-        setTarget(h.idx == 1 ? kTargetDawProject : c.target == kTargetProTools ? kTargetProTools : kTargetNuendo);
+        // DAWproject exists only for Others; AAF keeps the target, or goes back from DAWproject to the general AAF
+        setTarget(h.idx == 1 ? kTargetDawProject : c.target == kTargetDawProject ? kTargetNuendo : c.target);
         break;
       case H_MEDIA:
         c.linked = h.idx == 1;
@@ -202,6 +207,9 @@ class ExportWindow : public Window {
         break;
       case H_VIDEO:
         c.copyVideo = !c.copyVideo;
+        break;
+      case H_FOLD:
+        c.foldFolders = !c.foldFolders;
         break;
       case H_TRACK:
         toggleTrack(c, h.idx);
@@ -244,17 +252,24 @@ void ExportWindow::paintTarget(const Gfx &g) {
   label(g, "Export for", kL, 83, 128);
   segments(g, 128, 76, 108,
            {{"Pro Tools", "An AAF that Pro Tools opens: track names up to 31 characters."},
-            {"Nuendo / Cubase", "An AAF or a DAWproject for Nuendo and Cubase."}},
-           c.target == kTargetProTools ? 0 : 1, H_TARGET);
+            {"DaVinci Resolve", "An AAF for Fairlight: the track level rides on the clips as clip gain."},
+            {"Others (Nuendo/Cubase, Audition, Logic etc.)",
+             "The general AAF for Nuendo, Cubase, Adobe Audition, Logic Pro and others, or a DAWproject."}},
+           c.target == kTargetProTools  ? 0
+           : c.target == kTargetResolve ? 1
+                                        : 2,
+           H_TARGET);
 
   label(g, "Format", kL, 123, 128);
   std::vector<Seg> formats = {{"AAF", "The AAF format: Pro Tools, Nuendo, Cubase, Resolve and more read it."}};
-  if (c.target != kTargetProTools)
+  if (c.target == kTargetNuendo || c.target == kTargetDawProject)
     formats.push_back(
         {"DAWproject", "The open DAWproject format: Nuendo and Cubase 14 and later, Studio One, Bitwig."});
   double r = segments(g, 128, 116, 148, formats, c.target == kTargetDawProject ? 1 : 0, H_FORMAT);
   const char *hint = c.target == kTargetProTools ? "Clip gain, fades, crossfades, volume and pan. Our reference format."
-                     : c.target == kTargetNuendo ? "Full AAF: clip gain, fades, crossfades. Stereo travels as .L / .R."
+                     : c.target == kTargetResolve
+                         ? "Track volume and automation go onto the clips. Pan the tracks and Guide.L / .R by hand."
+                     : c.target == kTargetNuendo ? "Clip gain, fades, crossfades, volume and pan."
                                                  : "For Nuendo and Cubase 14 or later. Also Studio One and Bitwig.";
   g.text(fSmall, kMute, hint, r + 16, 116, kR, 148, DT_LEFT);
   g.fill(0, 160, kW, 161, kLine);
@@ -315,8 +330,8 @@ void ExportWindow::paintTracks(const Gfx &g) {
   if (!c.nonAudioLine.empty()) g.text(fSmall, kMute, c.nonAudioLine, l + 2, kListB + 8, r, kListB + 26, DT_LEFT);
 }
 
-// Draws the options on the right: embedded or linked audio, the items that need rendering, the guide mix and the
-// video copy. Choices that don't apply to the format are shown quiet, with the reason.
+// Draws the options on the right: embedded or linked audio, the items that need rendering, the guide mix, the
+// video copy and the folder levels. Choices that don't apply to the format are shown quiet, with the reason.
 void ExportWindow::paintOptions(const Gfx &g) {
   const double l = kColL, r = kR;
   bool aaf = c.isAaf();
@@ -353,6 +368,41 @@ void ExportWindow::paintOptions(const Gfx &g) {
          "A stereo mix of your master, as the top track of the AAF and as a WAV next to it.");
   option(g, l, 420, r, "Copy the video along", c.hasVideo ? c.videoInfo : "There is no video in this session.",
          c.hasVideo && c.copyVideo, c.hasVideo, H_VIDEO, "Copies the video file into the export folder.", c.hasVideo);
+
+  // Folder levels: an AAF has no folders, so a folder's fader (or an envelope that never moves) can be added into
+  // the tracks below it, so they sound as in REAPER. Off, the tracks go out at their own level.
+  bool folders = !c.folderLevels.empty();
+  std::string foldHint = !aaf       ? "AAF only: DAWproject keeps the folders."
+                         : !folders ? "Every folder sits at 0 dB: nothing to add."
+                                    : c.folderLevels;
+  option(g, l, 472, r, "Add folder levels to the tracks", foldHint, aaf && folders && c.foldFolders, aaf && folders,
+         H_FOLD, "On: folder levels go into the tracks, like a VCA. Off: the tracks keep their own level.",
+         aaf && folders);
+
+  // While the mouse is over this option, a box above it explains exactly what happens, on and off. The hint row at
+  // the bottom has room for two lines only, and this choice changes the levels of the mix, so it says more.
+  if (hovered(H_FOLD)) {
+    static const char *const kExplain[] = {
+        "An AAF has no folders: every track arrives on its own, without the folders it sat in.",
+        "On: AAFugo works like a VCA. The level of each folder (its fader, or a volume envelope that never moves) is "
+        "added to the level of every track inside it, in dB. Folders inside folders add up. The tracks then sound as "
+        "in REAPER.",
+        "Off: every track goes out at its own level. The folder levels are lost, the mix starts from the raw tracks.",
+        "Either way, folder pan and folder automation that moves stay out (Pre-Flight lists them).",
+        "Grey for DAWproject, which keeps real folders, and when every folder sits at 0 dB.",
+    };
+    const double bt = 176, bb = 462, pad = 16;
+    g.rbox(l - 8, bt, r, bb, 10, kBlueLine, kPanel);
+    g.text(fBold, kInk, "Add folder levels to the tracks", l + pad - 8, bt + 10, r - pad, bt + 34, DT_LEFT);
+    double y = bt + 40;
+    for (const char *para : kExplain) {
+      for (auto &ln : fitLines(g, fSmall, para, r - l - 2 * pad + 8, 6)) {
+        g.text(fSmall, kInk, ln, l + pad - 8, y, r - pad, y + 18, DT_LEFT);
+        y += 18;
+      }
+      y += 7;
+    }
+  }
 }
 
 // Draws the row with the folder (a click chooses another) and the file name (a real text field over its box).

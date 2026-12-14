@@ -1333,6 +1333,28 @@ AafSummary writeAaf(const Session &sessionIn, const std::string &path, const Aaf
         std::string tail = dupTail[ti] + (li == 0 ? "" : " " + std::to_string(li + 1)) + suffix;
         std::string trackName = fitName(tr.name, tail, opt.nameLimit > 0 ? opt.nameLimit : 0);
 
+        // The track's level at a project time in seconds: its volume envelope (straight lines, square
+        // points as steps) or its fader, times the folder level when folders are folded in. Used when the
+        // level rides on the clips (Resolve).
+        const double folderLevel = opt.foldFolders ? tr.folderGain : 1.0;
+        auto trackLevel = [&](double t) {
+          const auto &ev = tr.volEnv;
+          if (ev.empty()) return tr.volume * folderLevel;
+          double v = ev.back().value;
+          if (t <= ev.front().time)
+            v = ev.front().value;
+          else
+            for (size_t i = 0; i + 1 < ev.size(); i++)
+              if (ev[i].time <= t && t < ev[i + 1].time) {
+                double span = ev[i + 1].time - ev[i].time;
+                v = (ev[i].shape == 1 || span <= 0)
+                        ? ev[i].value
+                        : ev[i].value + (ev[i + 1].value - ev[i].value) * (t - ev[i].time) / span;
+                break;
+              }
+          return std::max(0.0, v) * folderLevel;
+        };
+
         // The sequence: fillers, clips and transitions in order. `cur` is where the timeline
         // stands, `total` the sequence's length (a transition overlaps its neighbours, so it
         // counts negative).
@@ -1384,6 +1406,44 @@ AafSummary writeAaf(const Session &sessionIn, const std::string &path, const Aaf
           Obj *seg;
           if (mm.empty()) {
             seg = filler(L);  // unreadable media: keep the timing
+          } else if (opt.trackLevelOnClips) {
+            // Resolve: the track level rides on the clip. Points at the clip's start and end and at every
+            // envelope point in between, each times the clip's own gain; a level that never moves inside the
+            // clip becomes a fixed clip gain, and 0 dB adds nothing.
+            seg = sourceClip(L, mm, 1, start);
+            double cg = opt.gains ? c->gain : 1.0;
+            double t0 = double(p) / sr, t1 = double(p + L) / sr;
+            std::vector<std::pair<double, double>> pts{{0.0, trackLevel(t0) * cg}};
+            for (auto &ep : tr.volEnv)
+              if (ep.time > t0 && ep.time < t1) {
+                // a square point holds the old value up to the point, then jumps
+                double before = trackLevel(ep.time - 1e-6) * cg, after = trackLevel(ep.time) * cg;
+                if (std::fabs(before - after) > 1e-9) pts.push_back({(ep.time - 1e-6 - t0) / (t1 - t0), before});
+                pts.push_back({(ep.time - t0) / (t1 - t0), after});
+              }
+            pts.push_back({1.0, trackLevel(t1) * cg});
+            // two envelope points at the same time leave one control point (the later one wins)
+            std::vector<std::pair<double, double>> d;
+            for (auto &x : pts)
+              if (!d.empty() && std::fabs(d.back().first - x.first) < 1e-9)
+                d.back() = x;
+              else
+                d.push_back(x);
+            pts.swap(d);
+            bool moves = false;
+            for (auto &x : pts) moves = moves || std::fabs(x.second - pts[0].second) > 1e-6;
+            if (moves) {
+              Obj *og = opGroup(OP_GAIN(), L, seg);
+              varying(og, PD_AMPLITUDE(), pts);
+              seg = og;
+              sum.gains++;
+            } else if (std::fabs(pts[0].second - 1.0) > 1e-6) {
+              Obj *og = opGroup(OP_GAIN(), L, seg);
+              constant(og, PD_AMPLITUDE(), pts[0].second);
+              seg = og;
+              sum.gains++;
+            }
+            sum.clips++;
           } else {
             seg = sourceClip(L, mm, 1, start);
             if (opt.gains && std::fabs(c->gain - 1.0) > 1e-6) {
@@ -1427,8 +1487,10 @@ AafSummary writeAaf(const Session &sessionIn, const std::string &path, const Aaf
           }
           node = og;
         }
-        double fg = tr.folderGain;
-        if (!tr.volEnv.empty() && totalS > 0) {
+        double fg = opt.foldFolders ? tr.folderGain : 1.0;
+        if (opt.trackLevelOnClips) {
+          // the level already rides on the clips (see above): the track stays at 0 dB
+        } else if (!tr.volEnv.empty() && totalS > 0) {
           Obj *og = opGroup(OP_GAIN(), total, node);
           auto pts = envPoints(tr.volEnv, totalS);
           for (auto &x : pts) x.second = std::max(0.0, x.second) * fg;

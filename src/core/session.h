@@ -121,6 +121,10 @@ Session loadRpp(const std::string &path);
 // Same from the project text (as REAPER hands it out); `path` locates relative media.
 Session parseRpp(const std::string &text, const std::string &path);
 
+// The folders whose level is not 0 dB (fader, or an envelope that never moves), for the export window:
+// "DX Stem -24 dB, Music -3.5 dB". At most three are named, then "and N more". Empty when there are none.
+std::string folderLevelsText(const Session &s);
+
 // Split a track's playing clips into lanes one sequence can hold: crossfades stay in the lane,
 // stacked clips go to the next lane, clips shorter than one sample are left out.
 std::vector<std::vector<const Clip *>> lanes(const Track &t, int sampleRate);

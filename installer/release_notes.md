@@ -10,8 +10,10 @@
 
 AAFugo hands a REAPER session to the mixer.
 
-**Beta 0.3.0** – the new AAFugo windows, drawn in the OLAAF look (System, Dark or Light: click the AAFugo mark). Every export now starts in the **Terminal**: a departures board with the destinations (Pro Tools AAF, Nuendo / Cubase AAF, DAWproject), your session's start timecode as the gate, the session's facts and the Pre-Flight notes. **Check in** opens the **export window**: pick the tracks, embedded or linked audio, render or keep items with take FX, pitch or playrate, the guide mix, the video copy, the folder and the file name. At the end a **boarding pass** shows what went out: tracks, clips, fades, crossfades and clip gains on board, the files written, and **Show in Finder**. AAFugo also keeps a **log**: serious problems blink red in the footer, and a click saves the log or opens a mail to support@dmajorsound.com (nothing is sent without you). From 0.2.5: a fade that overlaps a crossfade is shortened to fit, so Pro Tools no longer turns it into a hard cut. Everything is in **Extensions › dmajorsound › AAFugo** (shared with OLAAF):
-- **Export AAF for Pro Tools…** and **Export AAF for Nuendo / Cubase…** – audio embedded, fades and crossfades, clip gain, track volume and pan including automation, BWF timecode, the item channel modes (mono, left, right, reverse). Stereo goes out as mono pairs NAME.L / NAME.R, the way Pro Tools and Nuendo exchange it. Plugins are listed as comments.
+**Beta 0.3.0** – the new AAFugo windows, drawn in the OLAAF look (System, Dark or Light: click the AAFugo mark). Every export now starts in the **Terminal**: a departures board with the destinations (Pro Tools AAF, DaVinci Resolve AAF, Others AAF for Nuendo/Cubase, Audition, Logic etc., DAWproject), your session's start timecode as the gate, the session's facts and the Pre-Flight notes. **Check in** opens the **export window**: pick the tracks, embedded or linked audio, render or keep items with take FX, pitch or playrate, the guide mix, the video copy, the folder and the file name. At the end a **boarding pass** shows what went out: tracks, clips, fades, crossfades and clip gains on board, the files written, and **Show in Finder**. AAFugo also keeps a **log**: serious problems blink red in the footer, and a click saves the log or opens a mail to support@dmajorsound.com (nothing is sent without you). From 0.2.5: a fade that overlaps a crossfade is shortened to fit, so Pro Tools no longer turns it into a hard cut. Everything is in **Extensions › dmajorsound › AAFugo** (shared with OLAAF):
+- **Export AAF for Pro Tools…** and **Export AAF for Others (Nuendo/Cubase, Audition, Logic etc.)…** – audio embedded, fades and crossfades, clip gain, track volume and pan including automation, BWF timecode, the item channel modes (mono, left, right, reverse). Stereo goes out as mono pairs NAME.L / NAME.R, the way Pro Tools and Nuendo exchange it. Plugins are listed as comments.
+- **Export AAF for DaVinci Resolve…** – new: Fairlight ignores track volume in an AAF, so this AAF puts the track volume and its automation onto the clips as clip gain. Pan does not travel into Resolve; set it there by hand (Pre-Flight reminds you).
+- **Add folder levels to the tracks** – new option in the export window (off by default): an AAF has no folders, so each folder's level can be added into its tracks, like a VCA.
 - Items with take FX, pitch or playrate can be rendered first (your session stays as it is).
 - **Export DAWproject…** – Nuendo/Cubase 14+, Studio One, Bitwig, with folders, plugins and colors.
 - **Sort non-audio items onto their own tracks** – MIDI, video and empty items go onto NON-AUDIO tracks (one undo step).
@@ -27,7 +29,7 @@ By default everything goes into the folder *AAFugo export* next to your project.
 ### Install
 1. Quit REAPER first.
 2. **Mac:** open the .dmg and double-click **Install AAFugo**. **Windows:** open the installer. Click through; it puts AAFugo into the REAPER UserPlugins folder.
-3. Start REAPER and open **Extensions → dmajorsound → AAFugo → Export AAF for Pro Tools…** (or Nuendo / Cubase)
+3. Start REAPER and open **Extensions → dmajorsound → AAFugo → Export AAF for Pro Tools…** (or DaVinci Resolve, or Others)
 
 ### Uninstall
 - **Mac:** quit REAPER, open the .dmg and double-click **Uninstall AAFugo** (also below as `AAFugo-VERSION-mac-uninstall.pkg`).
