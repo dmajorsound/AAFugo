@@ -46,7 +46,8 @@ enum HitId { H_SHOW = 1, H_DONE, H_FILE };
 
 // The three-letter code and the name of each destination.
 const char *const kCodes[kTargetCount] = {"PTX", "OTH", "DAW", "DVR"};
-const char *const kNames[kTargetCount] = {"Pro Tools", "Others (Nuendo, Logic etc.)", "DAWproject", "DaVinci Resolve"};
+const char *const kNames[kTargetCount] = {"Pro Tools", "Others (Nuendo, Audition, Logic)", "DAWproject",
+                                          "DaVinci Resolve"};
 
 // Today as "14 DEC".
 std::string dateText() {

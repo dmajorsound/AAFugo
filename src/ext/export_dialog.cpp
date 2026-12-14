@@ -57,7 +57,7 @@ const int IDC_NAMEEDIT = 1001;
 
 // What a clickable area of this window does (the shared ones are in ui_kit.h).
 enum HitId {
-  H_TARGET = 1,  // idx 0 Pro Tools, 1 DaVinci Resolve, 2 Others: Nuendo/Cubase, Logic etc. (and DAWproject)
+  H_TARGET = 1,  // idx 0 Pro Tools, 1 DaVinci Resolve, 2 Others: Nuendo/Cubase, Audition, Logic etc. (and DAWproject)
   H_FORMAT,      // idx 0 AAF, 1 DAWproject
   H_MEDIA,       // idx 0 embedded, 1 linked
   H_RENDER,      // idx 0 render first, 1 as they are
@@ -253,8 +253,8 @@ void ExportWindow::paintTarget(const Gfx &g) {
   segments(g, 128, 76, 108,
            {{"Pro Tools", "An AAF that Pro Tools opens: track names up to 31 characters."},
             {"DaVinci Resolve", "An AAF for Fairlight: the track level rides on the clips as clip gain."},
-            {"Others (Nuendo/Cubase, Logic etc.)",
-             "The general AAF for Nuendo, Cubase, Logic Pro and others, or a DAWproject."}},
+            {"Others (Nuendo/Cubase, Audition, Logic etc.)",
+             "The general AAF for Nuendo, Cubase, Adobe Audition, Logic Pro and others, or a DAWproject."}},
            c.target == kTargetProTools  ? 0
            : c.target == kTargetResolve ? 1
                                         : 2,

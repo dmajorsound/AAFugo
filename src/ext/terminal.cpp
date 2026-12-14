@@ -72,7 +72,7 @@ const Flight kFlights[kTargetCount] = {
      "An AAF for DaVinci Resolve (Fairlight): track volume and its automation ride on the clips, because Fairlight "
      "ignores track levels. Pan is set by hand there."},
     {kTargetNuendo, "AFG 048", "OTHERS", "AAF",
-     "The general AAF for others (Nuendo/Cubase, Logic etc.): clip gain, fades, crossfades, volume and pan. "
+     "The general AAF for others (Nuendo/Cubase, Audition, Logic etc.): clip gain, fades, crossfades, volume and pan. "
      "Stereo travels as .L / .R."},
     {kTargetDawProject, "AFG 014", "NUENDO / CUBASE", "DAWPROJECT",
      "A DAWproject for Nuendo and Cubase 14 or later (also Studio One and Bitwig): tracks, plug-ins, automation."},
@@ -250,7 +250,7 @@ class TerminalWindow : public Window {
     bool hint = !tip.empty();
     std::string dest = t.target == kTargetProTools  ? "Pro Tools (AAF)"
                        : t.target == kTargetResolve ? "DaVinci Resolve (AAF)"
-                       : t.target == kTargetNuendo  ? "Others: Nuendo/Cubase, Logic etc. (AAF)"
+                       : t.target == kTargetNuendo  ? "Others: Nuendo/Cubase, Audition, Logic etc. (AAF)"
                                                     : "Nuendo / Cubase (DAWproject)";
     std::vector<std::string> lines =
         fitLines(g, fSmall, hint ? tip : "Boarding for " + dest + ". Check in to choose the tracks and the options.",
