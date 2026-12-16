@@ -43,6 +43,8 @@ int drawDmajorLogo(HDC dc, int right, int midY, int markH, COLORREF markColor, C
   double xy[2 * sizeof(kMark) / sizeof(kMark[0])];
   double markW = markH * kMarkW;
   double leftD = right - markW, topD = midY - markH / 2.0;
+  // Multiplied in double, not float (2026-12-14, commit c26b525): GitHub's code check (CodeQL) flagged that a float
+  // product could overflow before it is turned into a double.
   for (int i = 0; i < np; i++) {
     xy[2 * i] = leftD + (double)kMark[i].x * markH;
     xy[2 * i + 1] = topD + (double)kMark[i].y * markH;

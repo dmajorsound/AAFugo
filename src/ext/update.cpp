@@ -32,6 +32,8 @@ namespace aafugo {
 // Where the newest release (betas included) comes from, in this order. All three answer in the shape of GitHub's
 // API ("tag_name", "html_url", "assets"). GitHub's API allows only 60 requests an hour per internet connection (a
 // whole school shares one), so it is the last resort: the first two are plain files that have no such limit.
+// Why (2026-12-10, commit 38c414e): until then GitHub's API was the only source, and AAFugo is meant to be free for
+// students, so a whole class behind one school connection could use up its limit.
 struct Source {
   const char *host;
   const char *path;
@@ -57,7 +59,8 @@ static std::atomic<int> g_dl{0};
 static std::atomic<long long> g_dlGot{0}, g_dlTotal{0};
 static std::string g_dlPath, g_dlError, g_folder;
 
-// Only files from our own GitHub releases are ever downloaded.
+// Only files from our own GitHub releases are ever downloaded. (The update code came from OLAAF 0.8.7 in 0.2.0,
+// 2026-11-28, commit b57c9d1.)
 static const char *kAssetBase = "https://github.com/dmajorsound/AAFugo/releases/download/";
 
 #ifdef _WIN32

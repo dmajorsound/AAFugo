@@ -371,6 +371,9 @@ void ExportWindow::paintOptions(const Gfx &g) {
 
   // Folder levels: an AAF has no folders, so a folder's fader (or an envelope that never moves) can be added into
   // the tracks below it, so they sound as in REAPER. Off, the tracks go out at their own level.
+  // Added 2026-12-14 (commits f9e17d4 and 406184a, PR #8). It first started on; Bernd chose off as the default, with
+  // the full explanation on mouse-over below. Note: off also means folder faders are no longer folded in (0.2 always
+  // did that).
   bool folders = !c.folderLevels.empty();
   std::string foldHint = !aaf       ? "AAF only: DAWproject keeps the folders."
                          : !folders ? "Every folder sits at 0 dB: nothing to add."

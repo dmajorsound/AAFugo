@@ -15,6 +15,9 @@
 // and that is logged as an error.
 //
 // Nothing is sent anywhere by itself: the mail opens in the user's own mail program and they send it.
+//
+// The log is Bernd's request (2026-12-14, commit 34979f7, part of PR #7). The two kinds of errors are his choice of the
+// same day (commit f88cf7a): at first every error made the note blink.
 
 #pragma once
 
