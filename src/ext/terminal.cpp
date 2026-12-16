@@ -6,6 +6,11 @@
 //
 // The board is dark in every look, like a real one: white letters on flaps for the destination, blue for the time and
 // the gate, green for the flight that is boarding.
+// Why blue (Bernd, 2026-12-14, commit 5bb2721): the first board had amber letters; Bernd wanted no orange text and
+// blue instead.
+//
+// The terminal is Bernd's request (2026-12-14, commit ebc8734): a start window for every export, with the Pre-Flight
+// notes as its announcements. It replaced the Pre-Flight message box of 0.2.
 
 #include "terminal.h"
 
@@ -61,6 +66,9 @@ enum HitId {
 };
 
 // One flight on the board: the target, its flight number, where it goes and as what.
+// The names on the board: "OTHERS" is Bernd's wording for the general AAF (2026-12-14, commit 60e928e; it was
+// "NUENDO / CUBASE" and then "UNIVERSAL"), and DaVinci Resolve got a flight of its own the same day (commit 221c715,
+// PR #8), because its AAF carries the track level on the clips.
 struct Flight {
   int target;
   const char *number, *dest, *format, *tip;

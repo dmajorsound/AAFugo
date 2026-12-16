@@ -173,6 +173,9 @@ class BoardingWindow : public Window {
              kSR, bt + 34 + kMaxFiles * 38, DT_LEFT);
 
     // The stamp: two rings and a check mark, with what it means under it.
+    // Why "Written · on its way" (0.3, 2026-12-14, commit ebc8734): the design planned a "Verified" stamp, but
+    // AAFugo does not read the export back and compare it yet, so the stamp only says what is true. "Verified" stays
+    // on the list for when the read-back exists.
     const double cx = (kSL + kSR) / 2, cy = 398;
     g.ring(cx, cy, 50, 4, kBlue);
     g.ring(cx, cy, 42, 1.5, kBlue);

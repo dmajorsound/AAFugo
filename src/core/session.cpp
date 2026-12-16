@@ -167,6 +167,8 @@ std::string nonAudioKind(const std::string &k) {
 
 // REAPER custom color: native | 0x1000000. The .rpp keeps 0xBBGGRR on every platform
 // (checked with a macOS session: "voice FX" PEAKCOL 16799752 is orange).
+// Noted with the AAF writer in C++ (2026-11-28, 0.2.0 / commit b57c9d1), so that clip colors are read the same way
+// on every platform.
 std::string nativeColor(const std::string &v) {
   long long c = (long long)num(v, 0);
   if (!(c & 0x1000000)) return "";
@@ -300,6 +302,8 @@ std::string Session::tc(double seconds) const {
 
 // Counts the characters of a UTF-8 text: every byte that does not continue a character
 // (continuation bytes look like 10xxxxxx) starts a new one.
+// Why (2026-12-12, bug, PR #1): the Pro Tools name limit and its Pre-Flight warning counted bytes, so a name
+// with umlauts was flagged and cut too early. Pro Tools counts characters.
 size_t utf8Length(const std::string &text) {
   size_t n = 0;
   for (unsigned char c : text)
@@ -310,6 +314,10 @@ size_t utf8Length(const std::string &text) {
 // Shortens `base` so that base + tail has at most `limit` characters. The cut is made in front of
 // a character's first byte, so umlauts and other multi-byte characters stay whole, and spaces
 // left at the end of the cut name are removed ("Regen lange " + ".L" would read "lange .L").
+// Why (2026-12-12, bug, PR #1, confirmed by Bernd in Pro Tools): the old cut at 31 bytes split an umlaut in half
+// ("lange Ä Version.L" became "lange îL", the dot of .L was lost) and cut off the " (2)" of duplicate names and the
+// lane number, so two long duplicates got the same name. Rejected: cutting the whole name with its endings, because
+// the endings are what tells the tracks apart.
 std::string fitName(const std::string &base, const std::string &tail, size_t limit) {
   size_t room = utf8Length(tail) >= limit ? 0 : limit - utf8Length(tail);
   if (limit == 0 || utf8Length(base) <= room) return base + tail;
@@ -330,6 +338,9 @@ std::string fitName(const std::string &base, const std::string &tail, size_t lim
 // Splits a track's playing clips into lanes that one AAF/DAWproject sequence can hold:
 // overlapping clips that crossfade stay in the same lane, clips stacked on top of each other
 // go to the next lane, clips shorter than one sample are left out.
+// Why (2026-11-28, 0.2.0 / commit b57c9d1): one AAF sequence plays one clip at a time, but REAPER lets items lie on
+// top of each other without a crossfade. The stacked one goes to a track of its own ("Name 2"), and the Pre-Flight
+// names the tracks this affects.
 std::vector<std::vector<const Clip *>> lanes(const Track &t, int sr) {
   std::vector<std::vector<const Clip *>> out;
   for (auto &c : t.clips) {
@@ -358,6 +369,15 @@ std::vector<std::vector<const Clip *>> lanes(const Track &t, int sr) {
 // Plans one lane for an AAF sequence (see LaneEdit in session.h). Three steps: place the clips
 // and find the crossfades, make sure two crossfades never cover more than their clip, then fit
 // the fades into what is left of each clip.
+// Why (2026-12-13, bug reported by Bernd, PR #5, released in 0.2.5): Pro Tools said "fx A 1 - no rendering for
+// transition effect: improperly constructed audio dissolve; substituting a cut" on the SpottingDemo session. The
+// item at 00:00:03:04 is 5,728 samples long, starts with a 1,765-sample crossfade and fades out over its whole length.
+// REAPER allows that, but in an AAF every fade is a transition of its own, and two must never overlap. The fade-out
+// now becomes 3,963 samples. (The "01:26:26:07" in Pro Tools' note is sample 155,587 printed as frames, not a
+// timecode error of the AAF.)
+// Decision: the crossfades keep their length and the plain fades give way, because the crossfades hold the clips in
+// place; shortening a crossfade would move where the next clip is heard. Before this, the fades were worked out
+// inline in the AAF writer; they moved here so that the writer and the Pre-Flight note use the same plan.
 std::vector<LaneEdit> planLane(const std::vector<const Clip *> &clips, int sr, bool fades) {
   std::vector<LaneEdit> e(clips.size());
 
@@ -467,6 +487,7 @@ static void preflight(Session &s, size_t nameLimit = 31) {
   }
 
   // Pro Tools cuts track names after 31 characters (characters, not bytes: an umlaut counts once).
+  // Why characters (2026-12-12, bug, PR #1): counted in bytes, names with umlauts were warned about too early.
   for (auto &t : s.tracks)
     if (utf8Length(t.name) > nameLimit)
       F.push_back({"warning", "Track name too long", "\"" + t.name + "\" will be shortened"});
@@ -490,6 +511,7 @@ static void preflight(Session &s, size_t nameLimit = 31) {
 
   // Fades that would lie over a crossfade or over each other are shortened (see planLane):
   // AAF does not allow it, and Pro Tools would turn such a fade into a hard cut.
+  // Why a note (2026-12-13, PR #5): the export changes the fade length on its own, so the mixer should know where.
   {
     std::vector<std::pair<const Track *, const Clip *>> shortened;
     for (auto &t : s.tracks)
@@ -561,6 +583,9 @@ static void preflight(Session &s, size_t nameLimit = 31) {
     // DaVinci Resolve reads the AAF but not its pan ("Mono Audio Pan is not supported"): the clips
     // arrive in the middle, and the guide mix comes in as two mono tracks (Guide.L, Guide.R) that
     // both sit in the middle too. Pro Tools, Nuendo and Cubase read the pan, so this is only a note.
+    // Why (2026-12-14, Bernd's test in Resolve, commits a7d878f and 9cde4b3, PR #8): Resolve's import log warned
+    // five times "Effect type 'Mono Audio Pan' is not supported in this release", once for each panned track and for
+    // Guide.L / .R. So the mixer is told which tracks to pan by hand.
     std::string mono;
     int nm = 0;
     for (auto &t : s.tracks)
@@ -572,6 +597,8 @@ static void preflight(Session &s, size_t nameLimit = 31) {
           {"note", b,
            mono + (nm > 4 ? " ..." : "") + " - set it by hand in Fairlight, and pan Guide.L / .R hard left and right"});
     }
+    // Since the folder option of 2026-12-14 (PR #8) only folder faders and flat folder envelopes can travel, and only
+    // when the user switches the option on; folder pan and moving folder automation never do.
     if (nf)
       F.push_back({"warning", "Folder pan or automation stays out",
                    fold + " - folder faders only with \"Add folder levels to the tracks\""});
@@ -662,6 +689,7 @@ Session parseRpp(const std::string &text, const std::string &path) {
     tr.depth = depth;
     tr.parent = parents.empty() ? "" : parents.back();
     // track envelopes (active ones): REAPER stores pan envelopes inverted, +1 = hard left
+    // (found while writing the AAF pan in 0.2.0, 2026-11-28; the direction was checked by Bernd in Nuendo).
     auto env = [&](const char *tag, bool isPan) {
       std::vector<EnvPoint> pts;
       const Node *e = tn.child(tag);
@@ -693,6 +721,9 @@ Session parseRpp(const std::string &text, const std::string &path) {
     // it sets the level or the pan for the whole track, so it takes the fader's or the knob's place.
     // This way a folder with a flat envelope (say -24 dB on a dialog stem) is folded into its tracks
     // like a fader, and a flat pan envelope at the center adds nothing to the AAF.
+    // Why (2026-12-14, bug found in Bernd's DxEdit session, commit 7f08ccd, PR #8): the folder "DX Stem" had a
+    // single-point volume envelope at -24 dB. It counted as folder automation and was left out, so the dialog came out
+    // 24 dB too loud, and the single-point envelopes of other tracks went out as automation that never moves.
     auto flat = [](const std::vector<EnvPoint> &pts, double *v) {
       if (pts.empty()) return false;
       for (auto &p : pts)
@@ -710,9 +741,12 @@ Session parseRpp(const std::string &text, const std::string &path) {
       tr.panEnv.clear();
     }
 
-    // Folder tracks have no audio of their own in the AAF, so their fader levels are folded
-    // into the child track. Folder pans and automation cannot be folded in cleanly; they are
+    // Folder tracks have no audio of their own in the AAF, so their fader levels are collected
+    // here for the child track. Folder pans and automation cannot be folded in cleanly; they are
     // recorded here so the Pre-Flight can warn about them.
+    // Change (2026-12-14, Bernd's choice, commit 406184a, PR #8): until 0.2.5 the folder faders were always multiplied
+    // into the tracks. Now the writers do that only with the export window's option "Add folder levels to the tracks",
+    // which starts off; folderGain is still collected here for it.
     for (auto &fm : folders) {
       tr.folderGain *= fm.volume;
       tr.folderAutomation = tr.folderAutomation || fm.automated;
@@ -767,6 +801,8 @@ Session parseRpp(const std::string &text, const std::string &path) {
 
       // Non-audio items do not go into the AAF. They are listed so the user can see what is
       // left out, and video items are remembered for the guide mix (its length follows the video).
+      // Bernd's decision (2026-12-09): no video inside the AAF. Pro Tools takes picture from an AAF only as Avid MXF
+      // (DNxHD), and an MP4 is imported separately anyway; the export window can copy the video along instead.
       if (!kAudioSources.count(kind)) {
         bool notes = it.child("NOTES") != nullptr;
         NonAudio n{nonAudioKind(kind), tr.name, pos, len, iname};
@@ -811,6 +847,9 @@ Session parseRpp(const std::string &text, const std::string &path) {
 
       // Anything REAPER does to the audio that AAF cannot describe is collected in
       // needsRender. The export then offers to render those items to new files first.
+      // Why (2026-11-28, 0.2.0 / commit b57c9d1): without it a pitched or sped-up item would arrive at the mixer as
+      // its plain original file. Since 0.3 (2026-12-13, commit 0bb2d61) the choice sits in the export window
+      // ("Render" / "As they are") instead of a Yes / No / Cancel message box.
       if (auto pr = tk.get("PLAYRATE")) {
         c.playrate = numAt(pr, 1, 1.0);
         if (std::fabs(c.playrate - 1.0) > 1e-9) c.needsRender.push_back("playrate");
@@ -889,6 +928,10 @@ void probeWav(Source &s) {
 
 // See session.h. The file is read whole, its data chunk resized, and written back. A guide mix
 // is a few hundred megabytes at most, so this is quick enough and keeps the code simple.
+// Why (2026-12-13, bug reported by Bernd, PR #3, confirmed by Bernd the same day): REAPER cuts a custom render range
+// down to whole milliseconds. The guide for the 5.066667 s SpottingDemo video (152 frames at 30 fps) came out 5.066 s,
+// 243,168 instead of 243,200 samples, and ended just before the video in Pro Tools and Nuendo. Asking REAPER for the
+// exact range can't work, so the guide is rendered a little wider and cut here to the sample.
 long long fitWavLength(const std::string &path, long long skip, long long frames) {
   // Step 1: read the whole file; only plain RIFF WAV files (not RF64) are handled.
   std::ifstream in(path, std::ios::binary);
@@ -943,6 +986,8 @@ long long fitWavLength(const std::string &path, long long skip, long long frames
 }
 
 // See session.h: which source channels the take plays, after REAPER's channel mode.
+// Why (2026-11-28, 0.2.0 / commit b57c9d1): an item set to "left only" or "mono downmix" would otherwise travel as
+// the full stereo file, and the mixer would hear something else than in REAPER.
 std::vector<int> Clip::chanmap() const {
   int n = (source && source->channels) ? source->channels : 1;
   int m = chanmode;
@@ -975,7 +1020,7 @@ std::string sortNonAudio(const std::string &text, std::vector<std::pair<std::str
                                                                {"OTHER", "NON-AUDIO \xE2\x80\x93 OTHER"}};
 
   // This works on the plain text, line by line, so everything we don't touch stays
-  // byte-for-byte as REAPER wrote it.
+  // byte-for-byte as REAPER wrote it. (Part of AAFugo since 0.1, 2026-11-26, commit acc767f.)
   std::vector<std::string> lines;
   {
     std::istringstream in(text);
@@ -1065,6 +1110,8 @@ std::string sortNonAudio(const std::string &text, std::vector<std::pair<std::str
 
 // The folders whose level is not 0 dB, named with their level (see session.h). A folder with moving
 // automation is left out here: that never goes into the tracks.
+// Why (2026-12-14, commit f9e17d4, PR #8): the export window names the folders next to the option "Add folder levels
+// to the tracks", so the user sees what the option would change before switching it on.
 std::string folderLevelsText(const Session &s) {
   std::string out;
   int n = 0;

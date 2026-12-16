@@ -12,11 +12,14 @@ on:
 
 jobs:
   macos:
+    # Note (2026-12-13): GitHub twice gave no macos-15-intel runner that day; a later run worked.
+    # If it happens again, switch to macos-15 (Apple Silicon), which builds the same universal binary.
     runs-on: macos-15-intel # builds arm64 + x86_64
     steps:
       - uses: actions/checkout@v4
       # The download's name carries the version from CMakeLists.txt and the commit, e.g.
       # AAFUGO-0.3.0-f88cf7a-mac, so a test build can be told apart from the next one.
+      # Bernd's request (2026-12-14, commit 3a7001b).
       - name: Name the download
         shell: bash
         env:

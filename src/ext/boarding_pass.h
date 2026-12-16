@@ -7,6 +7,7 @@
 // board (tracks, clips, fades, ...), the notes about the export, and on the stub the files written (the baggage).
 //
 // The stamp says the export was written. AAFugo does not read the file back yet, so it does not claim more.
+// The boarding pass is Bernd's request (2026-12-14, commit ebc8734): it replaced the "Cheers" message box of 0.2.
 
 #pragma once
 
