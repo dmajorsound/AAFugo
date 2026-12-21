@@ -1,20 +1,25 @@
-// AAFUGO - session export for REAPER
+// AAFugo - session export for REAPER
 // Copyright (C) 2026 dmajorsound. Licensed under the GNU GPL v2 or later.
 //
 // The REAPER extension: menu, actions and the export flow. The file formats themselves are
 // written by the core library (src/core), which knows nothing about REAPER.
 //
-// Everything lives under Extensions > dmajorsound > AAFUGO:
+// Everything lives under Extensions > dmajorsound > AAFugo:
 //
 //   * Export AAF for Pro Tools...         AAF with embedded audio, track names cut at 31 characters
-//   * Export AAF for Nuendo / Cubase...   the same AAF without the name limit
+//   * Export AAF for DaVinci Resolve...  the AAF with the track level on the clips (Fairlight ignores track levels)
+//   * Export AAF for Others (Nuendo/Cubase, Audition, Logic etc.)...
+//                                         the same AAF without the name limit: the general AAF for
+//                                         Nuendo, Cubase, Adobe Audition, Logic Pro and others
 //   * Export DAWproject...                DAWproject 1.0 (Nuendo/Cubase 14+, Studio One, Bitwig)
 //
-//     All three open the export window first (folder, file name, embedded or linked audio,
-//     video copy, guide mix; the last choices are remembered), then save the project, show the
-//     Pre-Flight list, offer to render items with take FX, pitch or playrate, and write the
-//     export. By default it goes into "<project folder>/AAFUGO export", as before. The AAF
-//     exports can also render a stereo guide mix over the length of the video and put it on top.
+//     All three save the project and open the terminal: a departures board with the three
+//     destinations (the target can still be changed there) and the Pre-Flight notes. "Check in"
+//     opens the export window (tracks, embedded or linked audio, rendering of items with take FX,
+//     pitch or playrate, guide mix, video copy, folder and file name; the last choices are
+//     remembered), then the export is written and a boarding pass shows what went out. By default it goes into
+//     "<project folder>/AAFugo export", as before. The AAF exports can also render a stereo
+//     guide mix over the length of the video and put it on top.
 //
 //   * Sort non-audio items...   moves MIDI, video, notes and other non-audio items onto their
 //                               own "NON-AUDIO - ..." tracks (one undo step)
@@ -32,7 +37,11 @@
 #include "../core/dawproject.h"
 #include "../core/aaf.h"
 #include "../core/session.h"
+#include "boarding_pass.h"
 #include "export_dialog.h"
+#include "log.h"
+#include "terminal.h"
+#include "theme.h"
 #include "update.h"
 
 #ifdef _WIN32
@@ -87,19 +96,21 @@ extern char **environ;
 #define REAPERAPI_WANT_GetProjExtState
 #define REAPERAPI_WANT_SetProjExtState
 #define REAPERAPI_WANT_GetMediaSourceFileName
+#define REAPERAPI_WANT_GetThemeColor
+#define REAPERAPI_WANT_GetResourcePath
 #include "../../third_party/reaper-sdk/sdk/reaper_plugin.h"
 #include "../../third_party/reaper-sdk/sdk/reaper_plugin_functions.h"
 
 namespace fs = std::filesystem;
 
-static int g_cmdExport = 0, g_cmdExportPT = 0, g_cmdExportDP = 0, g_cmdSort = 0, g_cmdManual = 0;
+static int g_cmdExport = 0, g_cmdExportPT = 0, g_cmdExportDP = 0, g_cmdExportDV = 0, g_cmdSort = 0, g_cmdManual = 0;
 // Commands of the update entry. Until the 0.3 dialog brings a footer note like OLAAF has,
-// the update lives as one entry (with a submenu) at the end of the AAFUGO menu.
+// the update lives as one entry (with a submenu) at the end of the AAFugo menu.
 static int g_cmdUpd = 0, g_cmdUpdOnly = 0, g_cmdUpdInstall = 0, g_cmdUpdReveal = 0, g_cmdUpdFolder = 0,
            g_cmdUpdNews = 0;
-static const char *kTitle = "AAFUGO";
+static const char *kTitle = "AAFugo";
 static const char *kManualUrl = "https://dmajorsound.com/software/aafugo/manual.html";
-// The extension's own module: on Windows the export window's layout is stored in it.
+// The extension's own module (Windows needs it to create the export window).
 static HINSTANCE g_hInst = nullptr;
 
 // ---------------------------------------------------------------- manual
@@ -130,19 +141,13 @@ static void openManualPage(const char *url) {
 
 // ---------------------------------------------------------------- export
 
-static std::string preflightText(const aafugo::Session &s) {
-  std::string t = "PRE-FLIGHT  " + s.name + "\n\n";
-  for (auto &f : s.findings) {
-    const char *mark = f.level == "problem"   ? "[!] "
-                       : f.level == "warning" ? "[?] "
-                       : f.level == "ok"      ? "[ok] "
-                                              : "[i] ";
-    t += mark + f.title + (f.detail.empty() ? "" : "\n      " + f.detail) + "\n";
-  }
-  return t;
+// Tells the user that something went wrong and writes it to AAFugo's log, so the footer of the
+// next AAFugo window shows it and it can be sent to support.
+// `serious` marks what should not happen at all; it makes the note blink.
+static void fail(const std::string &msg, bool serious = false) {
+  aafugo::logError(msg, serious);
+  ShowMessageBox(msg.c_str(), kTitle, 0);
 }
-
-enum Target { NUENDO_AAF, PROTOOLS_AAF, DAWPROJECT };
 
 // items REAPER has to render before they travel: take FX, playrate, pitch, stretch markers
 static bool needsRender(MediaItem *it) {
@@ -178,7 +183,7 @@ static bool renderedCopy(const std::string &projFile, std::string *copy, int *co
   Main_OnCommand(40601, 0);  // Item: Render items to new take
   *copy = (fs::path(projFile).parent_path() / ".aafugo_rendered.rpp").string();
   Main_SaveProjectEx(nullptr, copy->c_str(), 0);  // a copy; the project keeps its file name
-  Undo_EndBlock2(nullptr, "AAFUGO: render items for export", -1);
+  Undo_EndBlock2(nullptr, "AAFugo: render items for export", -1);
   Undo_DoUndo2(nullptr);  // back to the session as it was (the rendered files stay on disk)
 
   // Restore the user's selection.
@@ -309,10 +314,12 @@ static std::string sizeText(unsigned long long bytes) {
   return b;
 }
 
-// The remembered choices. Embedded/linked, the video copy and the guide mix are remembered for
-// every project (REAPER's extension settings). The folder and the file name belong to one
-// project, so they are stored in the project itself, and only when they differ from the
-// defaults: a project that is renamed or moved then still gets fresh defaults.
+// The remembered choices. Embedded/linked, rendering, the video copy, the guide mix and the look
+// are remembered for every project (REAPER's extension settings). The folder and the file names
+// belong to one project, so they are stored in the project itself, and only when they differ
+// from the defaults: a project that is renamed or moved then still gets fresh defaults.
+// The settings section stays "AAFUGO" in capitals, as before the app was called AAFugo, so the
+// choices made with an older version are kept.
 static std::string projState(const char *key) {
   std::vector<char> b(4096, 0);
   GetProjExtState(nullptr, "AAFUGO", key, b.data(), (int)b.size());
@@ -324,60 +331,185 @@ static bool globalFlag(const char *key, bool dflt) {
   return (v && *v) ? v[0] == '1' : dflt;
 }
 
-// Asks for the export choices in the export window, starting from the remembered ones.
-// Returns false when the user cancels. `projFile` is the saved project's file.
-static bool askChoices(Target target, const std::string &projFile, aafugo::ExportChoice *c) {
-  fs::path proj = fs::u8path(projFile);
-  std::string projName = proj.stem().u8string();
-  const char *nameKey = target == PROTOOLS_AAF ? "name_protools"
-                        : target == NUENDO_AAF ? "name_nuendo"
-                                               : "name_dawproject";
+// The project keys of the file names, one per target (Pro Tools, Others, DAWproject, DaVinci Resolve).
+static const char *const kNameKeys[aafugo::kTargetCount] = {"name_protools", "name_nuendo", "name_dawproject",
+                                                            "name_resolve"};
 
-  // The defaults are what AAFUGO 0.2 did without asking: "<project folder>/AAFUGO export",
-  // "<project>_ProTools" (or _Nuendo-Cubase), audio embedded, no video copy, guide mix on.
-  std::string defFolder = (proj.parent_path() / "AAFUGO export").u8string();
-  std::string defName = projName + (target == PROTOOLS_AAF ? "_ProTools" : "_Nuendo-Cubase");
-  c->isAaf = target != DAWPROJECT;
-  c->extension = c->isAaf ? ".aaf" : ".dawproject";
-  c->formatLabel = target == PROTOOLS_AAF ? "AAF for Pro Tools"
-                   : target == NUENDO_AAF ? "AAF for Nuendo / Cubase"
-                                          : "DAWproject (Nuendo / Cubase 14+, Studio One, Bitwig)";
-  std::string f = projState("folder"), n = projState(nameKey);
-  c->folder = f.empty() ? defFolder : f;
-  c->name = n.empty() ? defName : n;
-  c->linked = globalFlag("linked", false);
-  c->copyVideo = globalFlag("copyVideo", false);
-  c->guide = globalFlag("guide", true);
+// The default file name for a target: "<project>_ProTools", "<project>_Resolve", or "<project>_Nuendo-Cubase" for
+// the general AAF and the DAWproject.
+static std::string defaultName(const std::string &projName, int target) {
+  return projName + (target == aafugo::kTargetProTools  ? "_ProTools"
+                     : target == aafugo::kTargetResolve ? "_Resolve"
+                                                        : "_Nuendo-Cubase");
+}
 
-  // The video line: the file's name and size, or how many files there are.
-  std::vector<std::string> videos = videoFiles(nullptr);
-  c->hasVideo = !videos.empty();
-  if (c->hasVideo) {
-    std::error_code ec;
-    unsigned long long total = 0;
-    for (auto &v : videos) {
-      auto sz = fs::file_size(fs::u8path(v), ec);
-      if (!ec) total += sz;
-    }
-    c->videoInfo = videos.size() == 1 ? fs::u8path(videos[0]).filename().u8string()
-                                      : std::to_string(videos.size()) + " video files";
-    c->videoInfo += " (" + sizeText(total) + ")";
+// Picks the look of the AAFugo windows: System (REAPER's theme colors), Dark or Light, as chosen
+// last time with a click on the AAFugo mark.
+static void applyLook() {
+  const char *v = GetExtState("AAFUGO", "look");
+  std::string look = v ? v : "";
+  aafugo::setThemeFromReaper([](const char *key) { return GetThemeColor(key, 0); });
+  aafugo::setThemeMode(look == "dark" ? 1 : look == "light" ? 2 : 0);
+}
+
+// A short line about the non-audio items, which stay in REAPER: "1 video item and 2 empty items
+// stay in REAPER." Empty when there are none.
+static std::string nonAudioLine(const aafugo::Session &s) {
+  std::map<std::string, int> kinds;
+  for (auto &n : s.nonaudio) kinds[n.kind]++;
+  std::vector<std::string> parts;
+  for (auto &k : kinds) {
+    std::string what = k.first == "MIDI"         ? "MIDI item"
+                       : k.first == "VIDEO"      ? "video item"
+                       : k.first == "NOTES"      ? "empty item"
+                       : k.first == "SUBPROJECT" ? "subproject"
+                       : k.first == "GENERATOR"  ? "generator item"
+                                                 : "other item";
+    parts.push_back(std::to_string(k.second) + " " + what + (k.second == 1 ? "" : "s"));
   }
+  if (parts.empty()) return "";
+  std::string t;
+  for (size_t i = 0; i < parts.size(); i++) t += (i == 0 ? "" : i + 1 == parts.size() ? " and " : ", ") + parts[i];
+  return t + (s.nonaudio.size() == 1 ? " stays" : " stay") + " in REAPER, not exported.";
+}
 
-  if (!aafugo::runExportDialog(g_hInst, GetMainHwnd(), *c)) return false;
+// The video line: the file's name and size, or how many files there are. Empty without video.
+static std::string videoInfoText() {
+  std::vector<std::string> videos = videoFiles(nullptr);
+  if (videos.empty()) return "";
+  std::error_code ec;
+  unsigned long long total = 0;
+  for (auto &v : videos) {
+    auto sz = fs::file_size(fs::u8path(v), ec);
+    if (!ec) total += sz;
+  }
+  std::string info =
+      videos.size() == 1 ? fs::u8path(videos[0]).filename().u8string() : std::to_string(videos.size()) + " video files";
+  return info + " \xc2\xb7 " + sizeText(total);
+}
 
-  // Remember the choices for next time.
-  SetExtState("AAFUGO", "linked", c->linked ? "1" : "0", true);
-  if (c->hasVideo) SetExtState("AAFUGO", "copyVideo", c->copyVideo ? "1" : "0", true);
-  if (c->isAaf) SetExtState("AAFUGO", "guide", c->guide ? "1" : "0", true);
-  SetProjExtState(nullptr, "AAFUGO", "folder", c->folder == defFolder ? "" : c->folder.c_str());
-  SetProjExtState(nullptr, "AAFUGO", nameKey, c->name == defName ? "" : c->name.c_str());
+// The session's sample rate and frame rate: "48 kHz · 30 fps".
+static std::string seatText(const aafugo::Session &s) {
+  char b[64];
+  snprintf(b, sizeof b, "%g kHz \xc2\xb7 %g fps", s.sampleRate / 1000.0, std::round(s.fps * 1000) / 1000);
+  return b;
+}
+
+// The line on the right of every window's top bar: "SpottingDemo.RPP · 48 kHz · 30 fps · 00:00:00:00".
+static std::string sessionLine(const std::string &projFile, const aafugo::Session &s) {
+  return fs::u8path(projFile).filename().u8string() + " \xc2\xb7 " + seatText(s) + " \xc2\xb7 " + s.tc(0);
+}
+
+// A length as people read it: "4:03", or "1:12:30" from an hour on.
+static std::string lengthText(double seconds) {
+  long long t = std::llround(std::max(0.0, seconds));
+  char b[32];
+  if (t >= 3600)
+    snprintf(b, sizeof b, "%lld:%02lld:%02lld", t / 3600, t / 60 % 60, t % 60);
+  else
+    snprintf(b, sizeof b, "%lld:%02lld", t / 60, t % 60);
+  return b;
+}
+
+// Shows the terminal: the departures board with the destinations, the session's facts and the
+// Pre-Flight notes. Returns false when the user cancels; `target` gets the destination picked.
+static bool askDestination(aafugo::ExportTarget *target, const std::string &projFile, const aafugo::Session &s) {
+  aafugo::TerminalInfo t;
+  t.target = *target;
+  t.sessionLine = sessionLine(projFile, s);
+  t.passenger = fs::u8path(projFile).stem().u8string();
+  t.gate = s.tc(0);
+  t.seat = seatText(s);
+  int items = 0;
+  for (auto &tr : s.tracks) items += (int)tr.clips.size();
+  t.luggage = std::to_string(s.tracks.size()) + (s.tracks.size() == 1 ? " track" : " tracks") + " \xc2\xb7 " +
+              std::to_string(items) + (items == 1 ? " item" : " items");
+  t.length = lengthText(GetProjectLength(nullptr));
+  std::string video = videoInfoText();
+  t.carryOn = video.empty() ? "No video" : video;
+  for (auto &f : s.findings) t.notes.push_back({f.level, f.title, f.detail});
+  t.saveLook = [](const char *look) { SetExtState("AAFUGO", "look", look, true); };
+  applyLook();
+  if (!aafugo::runTerminal(GetMainHwnd(), t)) return false;
+  *target = (aafugo::ExportTarget)t.target;
   return true;
 }
 
-// Copies the session's video files into the export folder. Returns one line for the final
-// message: what was copied, or what went wrong.
-static std::string copyVideos(const fs::path &dir, const aafugo::Session &s) {
+// Asks for the export choices in the export window, starting from the remembered ones and the
+// session just read. Returns false when the user cancels. `projFile` is the saved project's file.
+static bool askChoices(aafugo::ExportTarget target, const std::string &projFile, const aafugo::Session &s,
+                       aafugo::ExportChoice *c) {
+  fs::path proj = fs::u8path(projFile);
+  std::string projName = proj.stem().u8string();
+
+  // The defaults are what AAFugo 0.2 did without asking: "<project folder>/AAFugo export",
+  // "<project>_ProTools" (or _Nuendo-Cubase), audio embedded, no video copy, guide mix on, and
+  // the items with take FX, pitch or playrate rendered.
+  std::string defFolder = (proj.parent_path() / "AAFugo export").u8string();
+  std::string f = projState("folder");
+  c->folder = f.empty() ? defFolder : f;
+  for (int t = 0; t < aafugo::kTargetCount; t++) {
+    std::string n = projState(kNameKeys[t]);
+    c->names[t] = n.empty() ? defaultName(projName, t) : n;
+  }
+  c->target = target;
+  c->linked = globalFlag("linked", false);
+  c->render = globalFlag("render", true);
+  c->copyVideo = globalFlag("copyVideo", false);
+  c->guide = globalFlag("guide", true);
+  c->foldFolders = globalFlag("foldFolders", false);
+  c->saveLook = [](const char *look) { SetExtState("AAFUGO", "look", look, true); };
+
+  // The session's facts: its file, sample rate, frame rate and start, and its tracks.
+  c->sessionLine = sessionLine(projFile, s);
+  c->nonAudioLine = nonAudioLine(s);
+  c->renderItems = 0;
+  c->tracks.clear();
+  for (auto &t : s.tracks) {
+    aafugo::ExportTrack et;
+    et.name = t.name.empty() ? "Track " + std::to_string(t.index + 1) : t.name;
+    if (t.color.size() == 7 && t.color[0] == '#') et.color = (uint32_t)std::stoul(t.color.substr(1), nullptr, 16);
+    et.items = (int)t.clips.size();
+    et.depth = t.depth;
+    et.isFolder = t.isFolder;
+    c->tracks.push_back(et);
+    for (auto &cl : t.clips)
+      if (!cl.needsRender.empty() && !cl.muted) c->renderItems++;
+  }
+
+  // The video line: the file's name and size, or how many files there are.
+  c->videoInfo = videoInfoText();
+  c->hasVideo = !c->videoInfo.empty();
+  c->folderLevels = aafugo::folderLevelsText(s);
+
+  applyLook();
+  if (!aafugo::runExportDialog(GetMainHwnd(), *c)) return false;
+
+  // Remember the choices for next time.
+  SetExtState("AAFUGO", "linked", c->linked ? "1" : "0", true);
+  if (c->renderItems) SetExtState("AAFUGO", "render", c->render ? "1" : "0", true);
+  if (c->hasVideo) SetExtState("AAFUGO", "copyVideo", c->copyVideo ? "1" : "0", true);
+  if (c->isAaf()) SetExtState("AAFUGO", "guide", c->guide ? "1" : "0", true);
+  if (c->isAaf() && !c->folderLevels.empty()) SetExtState("AAFUGO", "foldFolders", c->foldFolders ? "1" : "0", true);
+  SetProjExtState(nullptr, "AAFUGO", "folder", c->folder == defFolder ? "" : c->folder.c_str());
+  for (int t = 0; t < aafugo::kTargetCount; t++)
+    SetProjExtState(nullptr, "AAFUGO", kNameKeys[t],
+                    c->names[t] == defaultName(projName, t) ? "" : c->names[t].c_str());
+  return true;
+}
+
+// Takes the tracks the user switched off out of the session, by their place in the list (the
+// window lists the session's tracks in the same order).
+static void keepChosenTracks(aafugo::Session &s, const aafugo::ExportChoice &c) {
+  std::vector<aafugo::Track> kept;
+  for (size_t i = 0; i < s.tracks.size(); i++)
+    if (i >= c.tracks.size() || c.tracks[i].include) kept.push_back(s.tracks[i]);
+  s.tracks.swap(kept);
+}
+
+// Copies the session's video files into the export folder. Each copied file goes into the
+// boarding pass's baggage, and a note says where the video starts or what could not be copied.
+static void copyVideos(const fs::path &dir, const aafugo::Session &s, aafugo::BoardingInfo *pass) {
   double first = 0;
   std::vector<std::string> videos = videoFiles(&first);
   int copied = 0;
@@ -385,118 +517,137 @@ static std::string copyVideos(const fs::path &dir, const aafugo::Session &s) {
   for (auto &v : videos) {
     std::error_code ec;
     fs::path from = fs::u8path(v), to = dir / from.filename();
-    if (fs::exists(to, ec) && fs::equivalent(from, to, ec)) {  // the video is in that folder already
-      copied++;
+    bool there = fs::exists(to, ec) && fs::equivalent(from, to, ec);  // the video is in that folder already
+    if (!there) fs::copy_file(from, to, fs::copy_options::overwrite_existing, ec);
+    if (!there && ec) {
+      failed += (failed.empty() ? "" : ", ") + from.filename().u8string();
       continue;
     }
-    fs::copy_file(from, to, fs::copy_options::overwrite_existing, ec);
-    if (ec)
-      failed += (failed.empty() ? "" : ", ") + from.filename().u8string();
-    else
-      copied++;
+    copied++;
+    auto size = fs::file_size(to, ec);
+    pass->baggage.push_back({from.filename().u8string(), "Reference video \xc2\xb7 " + sizeText(ec ? 0 : size)});
   }
-  std::string line;
   if (copied)
-    line = "\nVideo copied (" + std::to_string(copied) + (copied == 1 ? " file" : " files") + "), it starts at " +
-           s.tc(first) + ".";
-  if (!failed.empty()) line += "\nCould not copy the video: " + failed + ".";
-  return line;
+    pass->notes.push_back(std::string(copied == 1 ? "Video copied along" : "Videos copied along") + ", it starts at " +
+                          s.tc(first) + ".");
+  if (!failed.empty()) pass->notes.push_back("Could not copy the video: " + failed + ".");
+}
+
+// The size of a file, or of all files in a folder, as people say it.
+static std::string sizeOf(const fs::path &p) {
+  std::error_code ec;
+  unsigned long long total = 0;
+  if (fs::is_directory(p, ec)) {
+    for (auto &e : fs::directory_iterator(p, ec))
+      if (e.is_regular_file(ec)) total += e.file_size(ec);
+  } else
+    total = fs::file_size(p, ec);
+  return sizeText(ec ? 0 : total);
 }
 
 // The export, from the menu:
-//   1. ask where the export goes and how (the export window), then save the project and read it
-//   2. show the Pre-Flight list (and ask about rendering when items need it)
-//   3. render those items into a copy of the project (the session itself stays as it was)
+//   1. save the project and read it, then ask where the export goes and how (the export window)
+//   2. show the terminal (destination and Pre-Flight notes), then the export window
+//   3. render the items with take FX, pitch or playrate into a copy of the project (when chosen;
+//      the session itself stays as it was)
 //   4. for AAF: render the stereo guide mix over the video's range (when chosen)
-//   5. copy the video along (when chosen), write the file and show what went out
-static void exportSession(Target target) {
-  // Step 1: the project must have a file. The export window comes first; then we save the
-  // project (the remembered choices are saved with it), so the .rpp on disk matches what the
-  // user sees, and read it with the core parser.
+//   5. copy the video along (when chosen), write the file and show what went out on the boarding pass
+static void exportSteps(aafugo::ExportTarget target) {
+  // Step 1: the project must have a file. We save it, so the .rpp on disk matches what the user
+  // sees, and read it with the core parser. The export window shows what was read. The project
+  // is saved again afterwards, so the remembered folder and names are kept in it.
   char fn[4096] = "";
   EnumProjects(-1, fn, sizeof fn);
   if (!fn[0]) {
-    ShowMessageBox("Save the project first. AAFUGO exports a saved REAPER project.", kTitle, 0);
+    ShowMessageBox("Save the project first. AAFugo exports a saved REAPER project.", kTitle, 0);
     return;
   }
-  aafugo::ExportChoice choice;
-  if (!askChoices(target, fn, &choice)) return;
   Main_OnCommand(40026, 0);  // File: Save project
   aafugo::Session s;
   try {
     s = aafugo::loadRpp(fn);
   } catch (std::exception &e) {
-    ShowMessageBox(e.what(), kTitle, 0);
+    fail(std::string("Could not read the project: ") + e.what());
     return;
   }
+  if (!askDestination(&target, fn, s)) return;
+  aafugo::ExportChoice choice;
+  if (!askChoices(target, fn, s, &choice)) return;
+  Main_OnCommand(40026, 0);  // File: Save project (with the remembered choices)
+  target = (aafugo::ExportTarget)choice.target;
+  keepChosenTracks(s, choice);
 
   // The export's folder and file. An existing file is only replaced when the user says so.
   fs::path dir = fs::u8path(choice.folder);
-  fs::path out = dir / fs::u8path(choice.name + choice.extension);
+  fs::path out = dir / fs::u8path(choice.name + choice.extension());
   std::error_code ec;
   if (fs::exists(out, ec)) {
     std::string q = out.filename().u8string() + " is already in that folder.\nReplace it?";
     if (ShowMessageBox(q.c_str(), kTitle, 4) != 6) return;  // 4: Yes / No, 6: Yes
   }
 
-  // Step 2: the Pre-Flight list. If items need rendering, the question becomes
-  // Yes (render first) / No (export unrendered) / Cancel.
-  int render = 0;
-  for (auto &t : s.tracks)
-    for (auto &c : t.clips)
-      if (!c.needsRender.empty() && !c.muted) render++;
-  std::string msg = preflightText(s) + "\nExport " + choice.formatLabel + "?";
-  if (render) {
-    msg += "\n\n" + std::to_string(render) + " item" + (render == 1 ? " has" : "s have") +
-           " take FX, pitch or playrate.\nYes: render them first (your session stays as it is).\nNo: export them "
-           "unrendered.";
-    int r = ShowMessageBox(msg.c_str(), kTitle, 3);  // 6 yes, 7 no, 2 cancel
-    if (r != 6 && r != 7) return;
-    if (r == 6) {
-      // Step 3: render into a project copy, read the copy instead of the session,
-      // and delete the copy again. The session itself is never changed.
-      std::string copy;
-      int n = 0;
-      if (renderedCopy(fn, &copy, &n)) {
-        try {
-          aafugo::Session r2 = aafugo::loadRpp(copy);
-          r2.name = s.name;
-          s = r2;
-        } catch (std::exception &e) {
-          ShowMessageBox((std::string("Rendering failed, nothing exported: ") + e.what()).c_str(), kTitle, 0);
-          std::remove(copy.c_str());
-          return;
-        }
+  // Step 3: render into a project copy, read the copy instead of the session, and delete the
+  // copy again. The session itself is never changed.
+  if (choice.render && choice.renderItems) {
+    std::string copy;
+    int n = 0;
+    if (renderedCopy(fn, &copy, &n)) {
+      try {
+        aafugo::Session r2 = aafugo::loadRpp(copy);
+        r2.name = s.name;
+        keepChosenTracks(r2, choice);
+        s = r2;
+      } catch (std::exception &e) {
+        fail(std::string("Rendering failed, nothing exported: ") + e.what());
         std::remove(copy.c_str());
+        return;
       }
+      std::remove(copy.c_str());
     }
-  } else if (ShowMessageBox(msg.c_str(), kTitle, 1) != 1) {
-    return;
   }
 
-  // Step 4: the export folder, then the video copy (when chosen).
+  // Step 4: the export folder.
   fs::create_directories(dir, ec);
   if (!fs::is_directory(dir, ec)) {
-    ShowMessageBox(("Can't create the folder " + choice.folder + ". Nothing exported.").c_str(), kTitle, 0);
+    fail("Can't create the folder " + choice.folder + ". Nothing exported.");
     return;
   }
-  std::string videoLine = choice.copyVideo ? copyVideos(dir, s) : "";
+
+  // The boarding pass, filled in as the export goes: the flight, the files and the notes.
+  aafugo::BoardingInfo pass;
+  pass.target = target;
+  pass.sessionLine = choice.sessionLine;
+  pass.passenger = out.filename().u8string();
+  pass.gate = s.tc(0);
+  pass.seat = seatText(s);
+  pass.travelClass = target == aafugo::kTargetDawProject ? "DAWproject" : choice.linked ? "Linked BWF" : "Embedded";
+  pass.flight = aafugo::flightNumber(target);
+  pass.folder = dir.u8string();
+  pass.saveLook = choice.saveLook;
 
   // Step 5: write the file.
-  char b[600];
-  if (target == DAWPROJECT) {
+  if (target == aafugo::kTargetDawProject) {
     aafugo::ExportSummary r = aafugo::writeDawProject(s, out.u8string());
     if (!r.error.empty()) {
-      ShowMessageBox(("Export failed: " + r.error).c_str(), kTitle, 0);
+      fail("Export failed: " + r.error, true);
       return;
     }
-    snprintf(b, sizeof b, "%d clips, %d fades, %d clip gains, %d tracks, %d folders, %d plugins (%d left out).",
-             r.clips, r.fades, r.gains, r.tracks, r.folders, r.plugins, r.pluginsSkipped);
+    pass.onBoard = {
+        {r.tracks, "tracks"}, {r.clips, "clips"}, {r.fades, "fades"}, {r.gains, "clip gains"}, {r.plugins, "plug-ins"}};
+    pass.baggage.push_back({pass.passenger, "DAWproject \xc2\xb7 " + sizeOf(out)});
+    if (r.folders)
+      pass.notes.push_back(std::to_string(r.folders) + (r.folders == 1 ? " folder" : " folders") +
+                           " became group tracks.");
+    if (r.pluginsSkipped)
+      pass.notes.push_back(std::to_string(r.pluginsSkipped) +
+                           (r.pluginsSkipped == 1 ? " plug-in was" : " plug-ins were") + " left out.");
   } else {
     aafugo::AafOptions o;
-    if (target == PROTOOLS_AAF) o.nameLimit = 31;
+    if (target == aafugo::kTargetProTools) o.nameLimit = 31;
+    o.trackLevelOnClips = target == aafugo::kTargetResolve;  // Fairlight ignores track levels in an AAF
     o.tmpDir = dir.u8string();
     o.linked = choice.linked;
+    o.foldFolders = choice.foldFolders;
     if (choice.linked) o.mediaDir = (dir / fs::u8path(choice.name + " Audio Files")).u8string();
 
     // the stereo guide mix, exactly as long as the video (no video: the whole project)
@@ -512,28 +663,59 @@ static void exportSession(Target target) {
       o.guidePos = gs;
     }
 
-    // Write the AAF, then tell the user what went out.
+    // Write the AAF, then note what went out.
     aafugo::AafSummary r = aafugo::writeAaf(s, out.u8string(), o);
     if (!r.ok) {
-      ShowMessageBox(("Export failed: " + r.error).c_str(), kTitle, 0);
+      fail("Export failed: " + r.error, true);
       return;
     }
-    snprintf(b, sizeof b,
-             "%d tracks, %d clips, %d fades, %d crossfades, %d clip gains.\nPan: %d tracks, automated on %d. Volume "
-             "automation on %d tracks.%s",
-             r.tracks, r.clips, r.fades, r.crossfades, r.gains, r.pans, r.panAutomation, r.volumeAutomation,
-             r.renamed ? "\nDuplicate track names got a number." : "");
-    std::string g = !choice.guide ? ""
-                    : r.guide     ? (video ? "\nStereo guide mix on top, as long as the video."
-                                           : "\nStereo guide mix on top (no video found: the whole project).")
-                                  : "\nThe guide mix could not be rendered.";
-    if (choice.linked)
-      g += "\nAudio linked: " + std::to_string(r.mediaFiles) + " WAV files in \"" + choice.name +
-           " Audio Files\". Send that folder along with the AAF.";
-    strncat(b, g.c_str(), sizeof b - strlen(b) - 1);
+    pass.onBoard = {{r.tracks, "tracks"},
+                    {r.clips, "clips"},
+                    {r.fades, "fades"},
+                    {r.crossfades, "crossfades"},
+                    {r.gains, "clip gains"}};
+    pass.baggage.push_back({pass.passenger, "AAF \xc2\xb7 " + sizeOf(out)});
+    if (choice.linked) {
+      fs::path media = fs::u8path(o.mediaDir);
+      pass.baggage.push_back(
+          {media.filename().u8string() + "/", std::to_string(r.mediaFiles) + " BWF \xc2\xb7 " + sizeOf(media)});
+      pass.notes.push_back("Audio linked: send the folder \"" + media.filename().u8string() + "\" along with the AAF.");
+    }
+    if (choice.guide && r.guide) {
+      pass.baggage.push_back({fs::u8path(guide).filename().u8string(), "Guide mix \xc2\xb7 " + lengthText(ge - gs)});
+      pass.notes.push_back(video ? "Stereo guide mix on top, as long as the video."
+                                 : "Stereo guide mix on top (no video found: the whole project).");
+    } else if (choice.guide) {
+      pass.notes.push_back("The guide mix could not be rendered.");
+      aafugo::logError("The guide mix could not be rendered.");
+    }
+    char b[200];
+    snprintf(b, sizeof b, "Pan on %d tracks, automated on %d. Volume automation on %d tracks.", r.pans, r.panAutomation,
+             r.volumeAutomation);
+    pass.notes.push_back(b);
+    if (r.renamed) pass.notes.push_back("Duplicate track names got a number.");
   }
-  std::string done = "Cheers. Your session is on its way.\n\n" + out.u8string() + "\n\n" + b + videoLine;
-  ShowMessageBox(done.c_str(), kTitle, 0);
+
+  // The video copy (when chosen), then the boarding pass. The log notes what went out.
+  if (choice.copyVideo) copyVideos(dir, s, &pass);
+  std::string written = "Exported " + pass.passenger + " (" + pass.travelClass + "):";
+  for (auto &n : pass.onBoard) written += " " + std::to_string(n.first) + " " + n.second + ",";
+  written.back() = '.';
+  aafugo::logInfo(written);
+  applyLook();
+  aafugo::runBoardingPass(GetMainHwnd(), pass);
+}
+
+// The export from the menu, guarded: an unexpected error anywhere in it is caught, shown and
+// written to the log instead of taking REAPER down.
+static void exportSession(aafugo::ExportTarget target) {
+  try {
+    exportSteps(target);
+  } catch (std::exception &e) {
+    fail(std::string("AAFugo ran into an unexpected error: ") + e.what(), true);
+  } catch (...) {
+    fail("AAFugo ran into an unexpected error.", true);
+  }
 }
 
 // ---------------------------------------------------------------- non-audio sorting
@@ -601,7 +783,7 @@ static void sortNonAudio() {
   PreventUIRefresh(-1);
   TrackList_AdjustWindows(false);
   UpdateArrange();
-  Undo_EndBlock2(nullptr, "AAFUGO: sort non-audio items", -1);
+  Undo_EndBlock2(nullptr, "AAFugo: sort non-audio items", -1);
   ShowMessageBox(("Moved onto NON-AUDIO tracks:\n\n" + summary + "\nUndo brings them back.").c_str(), kTitle, 0);
 }
 
@@ -668,7 +850,7 @@ static void updateClick() {
 // Lets the user pick the folder updates are downloaded to (kept across REAPER sessions).
 static void updateChooseFolder() {
   std::string p;
-  if (pickFolder("AAFUGO: choose where updates are downloaded to", aafugo::updateFolder(), &p))
+  if (pickFolder("AAFugo: choose where updates are downloaded to", aafugo::updateFolder(), &p))
     aafugo::setUpdateFolder(p, true);
 }
 
@@ -679,15 +861,19 @@ static void updateChooseFolder() {
 // passes those on. An id of 0 means the action could not be registered.
 static bool onAction(KbdSectionInfo *, int command, int, int, int, HWND) {
   if (command && command == g_cmdExportPT) {
-    exportSession(PROTOOLS_AAF);
+    exportSession(aafugo::kTargetProTools);
+    return true;
+  }
+  if (command && command == g_cmdExportDV) {
+    exportSession(aafugo::kTargetResolve);
     return true;
   }
   if (command && command == g_cmdExportDP) {
-    exportSession(DAWPROJECT);
+    exportSession(aafugo::kTargetDawProject);
     return true;
   }
   if (command == g_cmdExport && g_cmdExport) {
-    exportSession(NUENDO_AAF);
+    exportSession(aafugo::kTargetNuendo);
     return true;
   }
   if (command == g_cmdSort && g_cmdSort) {
@@ -767,7 +953,7 @@ static HMENU g_updSub = nullptr;  // the update entry's submenu, rebuilt each ti
 static int g_updPos = -1;         // its position in the Extensions menu (-1: not there)
 
 // the update entry, like the footer note in OLAAF:
-//   "● 0.3 is out"  ·  "Downloading 0.3 … 42%"  ·  "● 0.3 downloaded"  ·  "● Download failed"  (last item of the AAFUGO
+//   "● 0.3 is out"  ·  "Downloading 0.3 … 42%"  ·  "● 0.3 downloaded"  ·  "● Download failed"  (last item of the AAFugo
 //   menu)
 // with the right-click choices of the footer as its submenu
 static void updateMenuEntry(HMENU menu) {
@@ -832,7 +1018,7 @@ static void updateMenuEntry(HMENU menu) {
     addItem(sub, g_cmdUpdFolder, ("Download to: " + (shortDir.empty() ? dir : shortDir) + " \xe2\x80\xa6").c_str());
   addItem(sub, g_cmdUpdNews, "What's new (release page)");
 
-  // Append the entry with its submenu at the end of the AAFUGO menu and remember where it is.
+  // Append the entry with its submenu at the end of the AAFugo menu and remember where it is.
   MENUITEMINFO mi;
   memset(&mi, 0, sizeof(mi));
   mi.cbSize = sizeof(mi);
@@ -845,7 +1031,7 @@ static void updateMenuEntry(HMENU menu) {
   g_updSub = sub;
 }
 
-// Extensions > dmajorsound > AAFUGO > ... . The "dmajorsound" submenu is shared with OLAAF and the
+// Extensions > dmajorsound > AAFugo > ... . The "dmajorsound" submenu is shared with OLAAF and the
 // other dmajorsound extensions: each finds it by its exact name and only creates it when it's missing.
 static std::string menuText(HMENU menu, int pos, HMENU *sub) {
   char buf[256] = {0};
@@ -860,7 +1046,7 @@ static std::string menuText(HMENU menu, int pos, HMENU *sub) {
   return (mi.fType & MFT_SEPARATOR) ? "" : std::string(buf);
 }
 
-// Changes the text of a menu item (used for the update dot on "AAFUGO").
+// Changes the text of a menu item (used for the update dot on "AAFugo").
 static void setMenuText(HMENU menu, int pos, const std::string &text) {
   MENUITEMINFO mi;
   memset(&mi, 0, sizeof(mi));
@@ -891,27 +1077,28 @@ static HMENU findOrAddSubmenu(HMENU parent, const char *name) {
 
 static HMENU g_dmMenu = nullptr, g_aafMenu = nullptr;
 
-// a dot on "AAFUGO" while a new version is out ("dmajorsound" keeps its exact name: the other
+// a dot on "AAFugo" while a new version is out ("dmajorsound" keeps its exact name: the other
 // dmajorsound extensions find the shared submenu by it)
 static void markUpdate() {
   if (updTag().empty() || !g_dmMenu || !g_aafMenu) return;
   for (int i = 0; i < GetMenuItemCount(g_dmMenu); i++) {
     HMENU sub = nullptr;
     menuText(g_dmMenu, i, &sub);
-    if (sub == g_aafMenu) setMenuText(g_dmMenu, i, "AAFUGO  \xe2\x97\x8f");
+    if (sub == g_aafMenu) setMenuText(g_dmMenu, i, "AAFugo  \xe2\x97\x8f");
   }
 }
 
 // REAPER calls this when it builds the Extensions menu (flag 0) and each time before it opens
-// (flag 1). On 0 the AAFUGO submenu is built, on 1 the update entry is brought up to date.
+// (flag 1). On 0 the AAFugo submenu is built, on 1 the update entry is brought up to date.
 static void menuHook(const char *menuId, void *menu, int flag) {
   if (!menu || strcmp(menuId, "Main extensions")) return;
   HMENU ext = (HMENU)menu;
   if (flag == 0) {
     g_dmMenu = findOrAddSubmenu(ext, "dmajorsound");
-    g_aafMenu = findOrAddSubmenu(g_dmMenu, "AAFUGO");
+    g_aafMenu = findOrAddSubmenu(g_dmMenu, "AAFugo");
     if (g_cmdExportPT) addItem(g_aafMenu, g_cmdExportPT, "Export AAF for Pro Tools...");
-    if (g_cmdExport) addItem(g_aafMenu, g_cmdExport, "Export AAF for Nuendo / Cubase...");
+    if (g_cmdExportDV) addItem(g_aafMenu, g_cmdExportDV, "Export AAF for DaVinci Resolve...");
+    if (g_cmdExport) addItem(g_aafMenu, g_cmdExport, "Export AAF for Others (Nuendo/Cubase, Audition, Logic etc.)...");
     if (g_cmdExportDP) addItem(g_aafMenu, g_cmdExportDP, "Export DAWproject...");
     addSep(g_aafMenu);
     if (g_cmdSort) addItem(g_aafMenu, g_cmdSort, "Sort non-audio items onto their own tracks");
@@ -931,8 +1118,10 @@ static void menuHook(const char *menuId, void *menu, int flag) {
 extern "C" REAPER_PLUGIN_DLL_EXPORT int REAPER_PLUGIN_ENTRYPOINT(REAPER_PLUGIN_HINSTANCE hInstance,
                                                                  reaper_plugin_info_t *rec) {
   g_hInst = hInstance;
+  aafugo::exportDialogSetInstance(hInstance);
   // Unload: take our hooks out again.
   if (!rec) {
+    aafugo::logShutdown();  // a normal quit: no crash to report next time
     plugin_register("-hookcommand2", (void *)onAction);
     plugin_register("-hookcustommenu", (void *)menuHook);
     return 0;
@@ -941,35 +1130,43 @@ extern "C" REAPER_PLUGIN_DLL_EXPORT int REAPER_PLUGIN_ENTRYPOINT(REAPER_PLUGIN_H
   // Load: check that this REAPER speaks our SDK version and fetch the API functions.
   if (rec->caller_version != REAPER_PLUGIN_VERSION || !rec->GetFunc) return 0;
   if (REAPERAPI_LoadAPI(rec->GetFunc) != 0) return 0;
-  // the 0.1 id stays (keeps shortcuts): it is now the Nuendo / Cubase AAF
+
+  // The log lives in REAPER's resource folder, in "AAFUGO" (see log.h). The folder keeps its old
+  // capital name, so the log of an older version is found and continued.
+  aafugo::logInit((std::filesystem::u8path(GetResourcePath()) / "AAFUGO").u8string());
+  // The 0.1 id stays (it keeps shortcuts): it is now the general AAF for Nuendo, Cubase, Logic and others.
 
   // Register the actions. The string ids are what REAPER stores for shortcuts and toolbars,
   // so they must never change; the second text is the name in the action list.
-  static custom_action_register_t exp = {0, "DMAJORSOUND_AAFUGO_EXPORT", "AAFUGO: Export AAF for Nuendo / Cubase...",
+  static custom_action_register_t exp = {0, "DMAJORSOUND_AAFUGO_EXPORT",
+                                         "AAFugo: Export AAF for Others (Nuendo/Cubase, Audition, Logic etc.)...",
                                          nullptr};
   static custom_action_register_t expPT = {0, "DMAJORSOUND_AAFUGO_EXPORT_PROTOOLS",
-                                           "AAFUGO: Export AAF for Pro Tools...", nullptr};
-  static custom_action_register_t expDP = {0, "DMAJORSOUND_AAFUGO_EXPORT_DAWPROJECT", "AAFUGO: Export DAWproject...",
+                                           "AAFugo: Export AAF for Pro Tools...", nullptr};
+  static custom_action_register_t expDP = {0, "DMAJORSOUND_AAFUGO_EXPORT_DAWPROJECT", "AAFugo: Export DAWproject...",
                                            nullptr};
   g_cmdExportPT = plugin_register("custom_action", &expPT);
   g_cmdExportDP = plugin_register("custom_action", &expDP);
+  static custom_action_register_t expDV = {0, "DMAJORSOUND_AAFUGO_EXPORT_RESOLVE",
+                                           "AAFugo: Export AAF for DaVinci Resolve...", nullptr};
+  g_cmdExportDV = plugin_register("custom_action", &expDV);
   static custom_action_register_t srt = {0, "DMAJORSOUND_AAFUGO_SORT",
-                                         "AAFUGO: Sort non-audio items onto their own tracks", nullptr};
+                                         "AAFugo: Sort non-audio items onto their own tracks", nullptr};
   g_cmdExport = plugin_register("custom_action", &exp);
   g_cmdSort = plugin_register("custom_action", &srt);
-  static custom_action_register_t man = {0, "DMAJORSOUND_AAFUGO_MANUAL", "AAFUGO: Read manual", nullptr};
+  static custom_action_register_t man = {0, "DMAJORSOUND_AAFUGO_MANUAL", "AAFugo: Read manual", nullptr};
   g_cmdManual = plugin_register("custom_action", &man);
   // the update choices: actions too, so they work from the menu (no shortcuts expected)
-  static custom_action_register_t u1 = {0, "DMAJORSOUND_AAFUGO_UPDATE", "AAFUGO: Update (download and install)",
+  static custom_action_register_t u1 = {0, "DMAJORSOUND_AAFUGO_UPDATE", "AAFugo: Update (download and install)",
                                         nullptr};
-  static custom_action_register_t u2 = {0, "DMAJORSOUND_AAFUGO_UPDATE_ONLY", "AAFUGO: Update (download only)", nullptr};
-  static custom_action_register_t u3 = {0, "DMAJORSOUND_AAFUGO_UPDATE_INSTALL", "AAFUGO: Update (install downloaded)",
+  static custom_action_register_t u2 = {0, "DMAJORSOUND_AAFUGO_UPDATE_ONLY", "AAFugo: Update (download only)", nullptr};
+  static custom_action_register_t u3 = {0, "DMAJORSOUND_AAFUGO_UPDATE_INSTALL", "AAFugo: Update (install downloaded)",
                                         nullptr};
   static custom_action_register_t u4 = {0, "DMAJORSOUND_AAFUGO_UPDATE_REVEAL",
-                                        "AAFUGO: Update (show downloaded installer)", nullptr};
+                                        "AAFugo: Update (show downloaded installer)", nullptr};
   static custom_action_register_t u5 = {0, "DMAJORSOUND_AAFUGO_UPDATE_FOLDER",
-                                        "AAFUGO: Update (choose download folder)", nullptr};
-  static custom_action_register_t u6 = {0, "DMAJORSOUND_AAFUGO_UPDATE_NEWS", "AAFUGO: Update (what's new)", nullptr};
+                                        "AAFugo: Update (choose download folder)", nullptr};
+  static custom_action_register_t u6 = {0, "DMAJORSOUND_AAFUGO_UPDATE_NEWS", "AAFugo: Update (what's new)", nullptr};
   g_cmdUpd = plugin_register("custom_action", &u1);
   g_cmdUpdOnly = plugin_register("custom_action", &u2);
   g_cmdUpdInstall = plugin_register("custom_action", &u3);

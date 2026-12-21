@@ -1,4 +1,4 @@
-# Code style for AAFUGO (clang-format). Run: clang-format -i src/*/*.cpp src/*/*.h tests/*.cpp
+# Code style for AAFugo (clang-format). Run: clang-format -i src/*/*.cpp src/*/*.h tests/*.cpp
 BasedOnStyle: Google
 ColumnLimit: 120
 IndentWidth: 2

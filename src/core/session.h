@@ -1,4 +1,4 @@
-// AAFUGO - session export for REAPER
+// AAFugo - session export for REAPER
 // Copyright (C) 2026 dmajorsound. Licensed under the GNU GPL v2 or later.
 //
 // The session model every writer works from: tracks -> clips (audio only), the non-audio items
@@ -120,6 +120,10 @@ long long fitWavLength(const std::string &path, long long skip, long long frames
 Session loadRpp(const std::string &path);
 // Same from the project text (as REAPER hands it out); `path` locates relative media.
 Session parseRpp(const std::string &text, const std::string &path);
+
+// The folders whose level is not 0 dB (fader, or an envelope that never moves), for the export window:
+// "DX Stem -24 dB, Music -3.5 dB". At most three are named, then "and N more". Empty when there are none.
+std::string folderLevelsText(const Session &s);
 
 // Split a track's playing clips into lanes one sequence can hold: crossfades stay in the lane,
 // stacked clips go to the next lane, clips shorter than one sample are left out.

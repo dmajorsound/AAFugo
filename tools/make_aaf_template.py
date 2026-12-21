@@ -2,7 +2,7 @@
 
 The template is everything in that file except the Content storage: the MetaDictionary (the
 AAF object model), the Dictionary (data, operation, parameter, interpolation and container
-definitions), the Identification, the Header and the weak-reference table. AAFUGO's C++ writer
+definitions), the Identification, the Header and the weak-reference table. AAFugo's C++ writer
 copies it as is and writes only the Content (mobs and essence) itself, so both writers produce
 the same structure and the dictionary never has to be rebuilt in C++.
 

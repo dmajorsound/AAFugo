@@ -1,4 +1,4 @@
-"""Draw the AAFUGO icon images for the installers (same sizes and places as Ahh 1.1.1).
+"""Draw the AAFugo icon images for the installers (same sizes and places as Ahh 1.1.1).
 
 usage: python3 make_branding.py
   mac_ui/icon.png            256 x 256, transparent  (welcome page, shown at 96 px)

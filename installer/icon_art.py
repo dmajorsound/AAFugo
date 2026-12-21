@@ -1,4 +1,4 @@
-"""The AAFUGO icon = OLAAF's dark icon with the plane taking off: same plane, same sound rings, same clips.
+"""The AAFugo icon = OLAAF's dark icon with the plane taking off: same plane, same sound rings, same clips.
 Used for every installer image and the DMG window."""
 import math
 from PIL import Image, ImageDraw
