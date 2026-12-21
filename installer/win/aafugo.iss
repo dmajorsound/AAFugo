@@ -2,7 +2,7 @@
 [Setup]
 AppId=AAFUGO
 AppName=AAFugo
-AppVersion=0.3.0
+AppVersion=0.3.1
 AppPublisher=dmajorsound
 AppPublisherURL=https://dmajorsound.com
 DefaultDirName={userappdata}\REAPER\UserPlugins
@@ -10,7 +10,7 @@ DisableDirPage=no
 DirExistsWarning=no
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
-OutputBaseFilename=AAFUGO-0.3.0-win64
+OutputBaseFilename=AAFUGO-0.3.1-win64
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 Uninstallable=yes

@@ -14,5 +14,5 @@
     <choice id="default" title="AAFugo">
         <pkg-ref id="com.dmajorsound.aafugo"/>
     </choice>
-    <pkg-ref id="com.dmajorsound.aafugo" version="0.3.0" onConclusion="none">aafugo-component.pkg</pkg-ref>
+    <pkg-ref id="com.dmajorsound.aafugo" version="0.3.1" onConclusion="none">aafugo-component.pkg</pkg-ref>
 </installer-gui-script>

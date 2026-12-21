@@ -38,7 +38,7 @@ const double kBandH = 34;                // the blue band on top of it
 const double kStubL = 616;               // where the stub is torn off
 const double kML = 44, kMR = 596;        // the main part's inner margins
 const double kSL = 636, kSR = 836;       // the stub's inner margins
-const double kActT = 586, kActB = 618;   // the row with Show in Finder and Done
+const double kActT = 590, kActB = 618;   // the row with Show in Finder and Done
 const int kMaxFiles = 4, kMaxNotes = 4;
 
 // What a clickable area of this window does (the shared ones are in ui_kit.h).
@@ -82,7 +82,11 @@ class BoardingWindow : public Window {
   // A fact: its name in small capitals and its value in mono under it.
   void fact(const Gfx &g, const char *name, const std::string &value, double x, double y, double r, HFONT f) {
     g.text(fCaps, kMute, name, x, y, r, y + 14, DT_LEFT);
-    g.text(f, kInk, value.empty() ? "\xe2\x80\x93" : value, x, y + 16, r, y + 34, DT_LEFT);
+    // A value too long for its place is shortened in the middle (the end of a file name stays readable).
+    std::string v = value.empty() ? "\xe2\x80\x93" : value;
+    std::string shown = fitText(g, f, v, r - x, true);
+    g.text(f, kInk, shown, x, y + 16, r + 4, y + 34, DT_LEFT);
+    if (shown != v) addHit(g, x, y + 14, r, y + 34, H_NONE, 0, v);
   }
 
   // Draws the pass itself: the card, the blue band, the tear line with its two notches.
@@ -164,7 +168,9 @@ class BoardingWindow : public Window {
     g.text(fCaps, kMute, "BAGGAGE", kSL, bt, kSR, bt + 14, DT_LEFT);
     for (size_t i = 0; i < b.baggage.size() && (int)i < kMaxFiles; i++) {
       double y = bt + 20 + i * 38;
-      g.text(fMonoSmall, kInk, b.baggage[i].name, kSL, y, kSR, y + 17, DT_LEFT);
+      // A long file name is shortened in its middle, so the end that tells the files apart ("_Guide.wav") stays.
+      g.text(fMonoSmall, kInk, fitText(g, fMonoSmall, b.baggage[i].name, kSR - kSL, true), kSL, y, kSR + 4, y + 17,
+             DT_LEFT);
       g.text(fTiny, kMute, b.baggage[i].what, kSL, y + 17, kSR, y + 32, DT_LEFT);
       addHit(g, kSL - 4, y, kSR, y + 32, H_FILE, (int)i, b.baggage[i].name + " \xc2\xb7 " + b.baggage[i].what);
     }
@@ -191,7 +197,7 @@ class BoardingWindow : public Window {
 
   // Draws the row with the farewell, Show in Finder and Done.
   void paintActions(const Gfx &g) {
-    const double pw = 120;
+    const double pw = std::max(96.0, g.width(fBold, "Done") + 36);
     button(g, kR - pw, kActT, kR, kActB, "Done", H_DONE, "Closes the boarding pass (Return).", true);
 #ifdef _WIN32
     const char *show = "Show in Explorer";

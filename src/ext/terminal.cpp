@@ -46,7 +46,7 @@ const double kBoardT = 118, kBoardB = 338;  // the departures board
 const double kRowT = 186, kRowH = 37;       // its flights (four rows)
 const double kInfoT = 356, kInfoB = 566;    // the facts and the announcements under it
 const double kNotesL = 460, kNoteH = 29;    // the announcements on the right
-const double kActT = 586, kActB = 618;      // the row with Cancel and Check in
+const double kActT = 590, kActB = 618;      // the row with Cancel and Check in
 const int kNotesShown = 6;                  // announcements the box shows at once (the wheel scrolls)
 
 // The board's columns.
@@ -175,16 +175,21 @@ class TerminalWindow : public Window {
     }
   }
 
-  // One fact: its name in small capitals and its value in mono under it.
+  // One fact: its name in small capitals and its value in mono under it. A value too long for its column is
+  // shortened in the middle, and the mouse over it shows it whole.
   void fact(const Gfx &g, const char *name, const std::string &value, double x, double y, double r) {
     g.text(fCaps, kMute, name, x, y, r, y + 14, DT_LEFT);
-    g.text(fMono, kInk, value.empty() ? "\xe2\x80\x93" : value, x, y + 16, r, y + 34, DT_LEFT);
+    std::string v = value.empty() ? "\xe2\x80\x93" : value;
+    std::string shown = fitText(g, fMono, v, r - x, true);
+    g.text(fMono, kInk, shown, x, y + 16, r + 4, y + 34, DT_LEFT);
+    if (shown != v) addHit(g, x, y + 14, r, y + 34, H_NONE, 0, v);
   }
 
   // Draws the session's facts on the left, the way a boarding pass names them.
   void paintFacts(const Gfx &g) {
     label(g, "Your flight", kL, kInfoT, kNotesL - 40);
-    const double c1 = kL, c2 = kL + 180, r = kNotesL - 20;
+    // The first column is the wider one: the passenger (the session name) is usually the longest value there.
+    const double c1 = kL, c2 = kL + 236, r = kNotesL - 20;
     fact(g, "PASSENGER", t.passenger, c1, kInfoT + 34, c2 - 12);
     fact(g, "GATE \xc2\xb7 START TC", t.gate, c2, kInfoT + 34, r);
     fact(g, "SEAT", t.seat, c1, kInfoT + 88, c2 - 12);
@@ -222,9 +227,13 @@ class TerminalWindow : public Window {
       double y = bt + 6 + i * kNoteH;
       if (i > 0) g.fill(kNotesL + 12, y, kR - 12, y + 1, kLine);
       g.disc(kNotesL + 18, y + kNoteH / 2, 4, levelColor(note.level));
-      double tw = std::min(g.width(fBody, note.title), kR - kNotesL - 60);
-      g.text(fBody, kInk, note.title, kNotesL + 32, y, kNotesL + 32 + tw + 2, y + kNoteH, DT_LEFT);
-      g.text(fSmall, kMute, note.detail, kNotesL + 40 + tw, y, kR - 18, y + kNoteH, DT_LEFT);
+      // The title and its detail share one line; whatever does not fit ends in "…" (the mouse shows it all).
+      std::string title = fitText(g, fBody, note.title, kR - kNotesL - 60);
+      double tw = g.width(fBody, title);
+      g.text(fBody, kInk, title, kNotesL + 32, y, kNotesL + 32 + tw + 4, y + kNoteH, DT_LEFT);
+      double dl = kNotesL + 40 + tw, dr = kR - 18;
+      if (dr - dl > 24)
+        g.text(fSmall, kMute, fitText(g, fSmall, note.detail, dr - dl), dl, y, dr + 4, y + kNoteH, DT_LEFT);
       addHit(g, kNotesL + 1, y, kR - 1, y + kNoteH, H_NOTE, i,
              note.title + (note.detail.empty() ? "" : ": " + note.detail));
     }
@@ -241,10 +250,10 @@ class TerminalWindow : public Window {
   // Draws the row with the hint, Cancel and Check in.
   void paintActions(const Gfx &g) {
     g.fill(0, kActT - 14, W, kActT - 13, kLine);
-    const double pw = 150;
+    const double pw = std::max(104.0, g.width(fBold, "Check in") + 36);
     button(g, kR - pw, kActT, kR, kActB, "Check in", H_CHECKIN,
            "Goes on to the export window: tracks, audio, guide mix and where the export goes (Return).", true);
-    double cw = g.width(fBody, "Cancel") + 36;
+    double cw = g.width(fBody, "Cancel") + 30;
     button(g, kR - pw - 10 - cw, kActT, kR - pw - 10, kActB, "Cancel", H_CANCEL, "Closes the terminal (Esc).", false);
     double hr = kR - pw - 26 - cw;
     bool hint = !tip.empty();
