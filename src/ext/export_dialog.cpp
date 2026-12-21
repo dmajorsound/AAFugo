@@ -133,6 +133,7 @@ class ExportWindow : public Window {
               bool enabled, int id, const std::string &tip, bool monoHint = false);
   std::string summary();
   void setTarget(int target);
+  double extW = 0;  // the width of the extension next to the name field, as measured at the last paint
   bool readBack();
 
   // Closes the window, as Export (after the checks) or as Cancel.
@@ -162,9 +163,9 @@ class ExportWindow : public Window {
     // inner margin, so the letters are not cut at the bottom.
     double fh = 22;
     double t = (kSaveT + kSaveB - fh) / 2;
-    // The extension's width comes from the mono font's fixed advance (0.6 of its 12 px), as there is no drawing
-    // context here to measure it.
-    double ew = 7.3 * (double)strlen(c.extension());
+    // The extension's width as last measured while painting; before the first paint, an estimate from the mono
+    // font's fixed advance (there is no drawing context here to measure it).
+    double ew = extW > 0 ? extW : 7.3 * (double)strlen(c.extension());
     RECT r = g.R(kNameL + 8, t, kNameR - 16 - ew, t + fh);
     SetWindowPos(nameEdit, NULL, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
   }
@@ -432,6 +433,13 @@ void ExportWindow::paintSave(const Gfx &g) {
   g.rbox(kNameL, kSaveT, kNameR, kSaveB, 8, kBlue, kPanel);
   double ew = g.width(fMono, c.extension());
   g.text(fMono, kMute, c.extension(), kNameR - 10 - ew, kSaveT, kNameR - 10, kSaveB, DT_RIGHT);
+  // Why (2026-12-21, Bernd on 0.3.1: ".dawproject" was cut to "oject"): the text field kept the width it had for
+  // ".aaf" after switching to DAWproject and covered the longer extension. When the extension's width changes, the
+  // field is placed again.
+  if (std::fabs(ew - extW) > 0.5) {
+    extW = ew;
+    onLayout();
+  }
   addHit(g, kNameL, kSaveT, kNameR, kSaveB, H_NAME, 0, "The file name. The extension is added.");
 #ifdef AAFUGO_DIALOG_TEST
   // The test picture has no text field: the name is drawn where the field sits.
