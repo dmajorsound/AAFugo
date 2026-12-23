@@ -6,34 +6,37 @@
 #pragma once
 
 #include <cstdint>
-#include <fstream>
 #include <string>
 #include <vector>
+
+#include "files.h"
 
 namespace aafugo {
 
 class ZipWriter {
  public:
   explicit ZipWriter(const std::string &path);
-  ~ZipWriter();
-  bool ok() const { return ok_; }
-  const std::string &error() const { return err_; }
+
+  // Adds a file from memory, or one from disk. After an error, further calls do nothing.
   void addData(const std::string &name, const std::string &data);
   void addFile(const std::string &name, const std::string &path);
+
+  // Writes the central directory; the zip is only valid after this. Returns false with the reason in error().
   bool close();
+  const std::string &error() const { return error_; }
 
  private:
   struct Entry {
     std::string name;
     uint32_t crc, size, offset;
   };
-  void header(const std::string &name, uint32_t crc, uint32_t size);
-  std::ofstream out_;
-  std::vector<Entry> entries_;
-  bool ok_ = true, closed_ = false;
-  std::string err_;
-};
+  bool ok() const { return error_.empty(); }
+  uint32_t position();
+  void writeLocalHeader(const Entry &e);
 
-uint32_t crc32(uint32_t crc, const void *data, size_t n);
+  FilePtr out_;
+  std::vector<Entry> entries_;
+  std::string error_;  // empty = fine so far
+};
 
 }  // namespace aafugo

@@ -22,8 +22,4 @@ struct ExportSummary {
 // yet (the full file goes out; the Pre-Flight says so).
 ExportSummary writeDawProject(const Session &s, const std::string &outPath);
 
-// VST2 state as REAPER stores it (base64 lines) -> a standard .fxp (opaque chunk). Empty if it
-// isn't a VST2 state.
-std::string vst2Fxp(const Plugin &p, unsigned *uniqueId);
-
 }  // namespace aafugo

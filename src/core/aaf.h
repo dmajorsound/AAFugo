@@ -1,4 +1,6 @@
-#pragma once
+// AAFugo - session export for REAPER
+// Copyright (C) 2026 dmajorsound. Licensed under the GNU GPL v2 or later.
+//
 // AAF export (Pro Tools, and the general AAF for Nuendo/Cubase, Resolve and Logic). Port of the Python prototype's
 // aaf_writer.py: embedded or linked PCM (mono per channel; stereo tracks as mono pairs NAME.L / NAME.R, as Nuendo
 // writes them too), fades and crossfades as "Mono Audio Dissolve" transitions, clip gain, track level and pan (constant
@@ -7,6 +9,7 @@
 //
 // The Python prototype (prototype/) is out of date since this C++ writer came in 0.2.0 (2026-11-28, commit b57c9d1):
 // the C++ code is the one that counts.
+#pragma once
 
 #include <string>
 
@@ -15,10 +18,8 @@
 namespace aafugo {
 
 struct AafOptions {
-  int nameLimit = 0;     // Pro Tools: 31 characters for track names (cut by characters since PR #1, 2026-12-12)
-  bool fades = true;     // fades and crossfades
-  bool gains = true;     // clip gain
-  bool comments = true;  // plugin lists as AAF comments
+  size_t nameLimit =
+      0;  // 0 = none; Pro Tools: 31 characters for track names (cut by characters since PR #1, 2026-12-12)
   // An AAF has no folders: when on, each folder's level (fader, or an envelope that never moves) is
   // multiplied into the tracks inside it, so they sound as in REAPER. Off: the tracks keep their own level.
   // Off by default, Bernd's choice (2026-12-14, commit 406184a, PR #8); 0.2 always folded the faders in.
@@ -29,7 +30,6 @@ struct AafOptions {
   // Added 2026-12-14 (commit 80e628d, PR #8) after Bernd's tests in Resolve: clip gain arrives, also as a curve,
   // but track volume and its automation are dropped without a warning.
   bool trackLevelOnClips = false;
-  std::string tmpDir;  // where split channels are staged (default: next to the AAF)
   // Linked media instead of embedded: every channel becomes a mono Broadcast WAV of its own in
   // mediaDir, and the AAF only points at those files (small AAF, media travels in a folder).
   bool linked = false;
@@ -38,7 +38,6 @@ struct AafOptions {
   // (2026-12-10, commit c17db22)
   std::string guidePath;  // rendered WAV; empty = no guide
   double guidePos = 0;    // project time where it starts (the video's start)
-  std::string guideName = "Guide";
 };
 
 struct AafSummary {

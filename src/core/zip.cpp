@@ -1,147 +1,155 @@
 // AAFugo - session export for REAPER
 // Copyright (C) 2026 dmajorsound. Licensed under the GNU GPL v2 or later.
+//
+// The zip writer (see zip.h).
 
 #include "zip.h"
 
-namespace aafugo {
+#include <array>
 
-// The zip CRC-32 (polynomial 0xEDB88320), computed in chunks as the data is written.
-uint32_t crc32(uint32_t crc, const void *data, size_t n) {
-  static uint32_t table[256];
-  static bool init = false;
-  if (!init) {
-    for (uint32_t i = 0; i < 256; i++) {
-      uint32_t c = i;
-      for (int k = 0; k < 8; k++) c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
-      table[i] = c;
-    }
-    init = true;
-  }
-  crc = ~crc;
-  auto *p = (const unsigned char *)data;
-  for (size_t i = 0; i < n; i++) crc = table[(crc ^ p[i]) & 255] ^ (crc >> 8);
-  return ~crc;
-}
+#include "bytes.h"
+
+namespace aafugo {
 
 namespace {
 
-// Little-endian writers for the zip headers.
-void w16(std::ofstream &o, uint16_t v) {
-  char b[2] = {char(v & 255), char(v >> 8)};
-  o.write(b, 2);
+const uint64_t kMaxSize = 0xFFFFFFFF;  // the largest number a zip can hold without its 64-bit extension
+
+// The zip CRC-32 (polynomial 0xEDB88320), continued from `crc` (0 at the start).
+// Eight tables, so that eight bytes go through at once ("slicing by 8", 2026-12-23, performance): every byte of audio
+// has to pass here, and one byte at a time took longer than reading and writing the file.
+uint32_t crc32(uint32_t crc, const char *data, size_t n) {
+  typedef std::array<std::array<uint32_t, 256>, 8> Tables;
+  static const Tables t = [] {
+    Tables t;
+    for (uint32_t i = 0; i < 256; i++) {
+      uint32_t c = i;
+      for (int k = 0; k < 8; k++) c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+      t[0][i] = c;
+    }
+    for (size_t k = 1; k < 8; k++)
+      for (uint32_t i = 0; i < 256; i++) t[k][i] = t[0][t[k - 1][i] & 255] ^ (t[k - 1][i] >> 8);
+    return t;
+  }();
+  crc = ~crc;
+  for (; n >= 8; n -= 8, data += 8) {
+    const uint32_t a = get32(data) ^ crc, b = get32(data + 4);
+    crc = t[7][a & 255] ^ t[6][(a >> 8) & 255] ^ t[5][(a >> 16) & 255] ^ t[4][a >> 24] ^  //
+          t[3][b & 255] ^ t[2][(b >> 8) & 255] ^ t[1][(b >> 16) & 255] ^ t[0][b >> 24];
+  }
+  for (; n; n--, data++) crc = t[0][(crc ^ (unsigned char)*data) & 255] ^ (crc >> 8);
+  return ~crc;
 }
 
-void w32(std::ofstream &o, uint32_t v) {
-  char b[4] = {char(v & 255), char((v >> 8) & 255), char((v >> 16) & 255), char(v >> 24)};
-  o.write(b, 4);
+void write(FILE *out, const Bytes &b) {
+  fwrite(b.data(), 1, b.size(), out);
 }
+
+// The fields a local header and the central directory have in common.
+void putEntry(Bytes *b, uint32_t crc, uint32_t size, size_t nameLength) {
+  put16(*b, 20);      // version needed
+  put16(*b, 0x0800);  // UTF-8 names
+  put16(*b, 0);       // stored, not compressed
+  put16(*b, 0);       // time 00:00
+  put16(*b, 0x21);    // date 1980-01-01
+  put32(*b, crc);
+  put32(*b, size);  // compressed size ...
+  put32(*b, size);  // ... and real size
+  put16(*b, (unsigned)nameLength);
+  put16(*b, 0);  // no extra field
+}
+
 }  // namespace
 
-ZipWriter::ZipWriter(const std::string &path) : out_(path, std::ios::binary | std::ios::trunc) {
-  if (!out_) {
-    ok_ = false;
-    err_ = "can't write " + path;
-  }
+ZipWriter::ZipWriter(const std::string &path) : out_(openFile(path, "wb")) {
+  if (!out_) error_ = "can't write " + path;
 }
 
-ZipWriter::~ZipWriter() {
-  if (!closed_) close();
+// Where the archive stands now. An archive over 4 GB is an error.
+uint32_t ZipWriter::position() {
+  const uint64_t pos = (uint64_t)tellPos(out_.get());
+  if (pos > kMaxSize) error_ = "archive larger than 4 GB";
+  return (uint32_t)pos;
 }
 
-// Writes a local file header and remembers the entry for the central directory.
-void ZipWriter::header(const std::string &name, uint32_t crc, uint32_t size) {
-  uint64_t off = (uint64_t)out_.tellp();
-  if (off > 0xFFFFFFFFull) {
-    ok_ = false;
-    err_ = "archive larger than 4 GB";
-    return;
-  }
-  entries_.push_back({name, crc, size, (uint32_t)off});
-  w32(out_, 0x04034b50);
-  w16(out_, 20);      // version needed
-  w16(out_, 0x0800);  // UTF-8 names
-  w16(out_, 0);       // stored
-  w16(out_, 0);
-  w16(out_, 0x21);  // date 1980-01-01
-  w32(out_, crc);
-  w32(out_, size);
-  w32(out_, size);
-  w16(out_, (uint16_t)name.size());
-  w16(out_, 0);
-  out_.write(name.data(), name.size());
+void ZipWriter::writeLocalHeader(const Entry &e) {
+  Bytes h;
+  put32(h, 0x04034b50);
+  putEntry(&h, e.crc, e.size, e.name.size());
+  write(out_.get(), h + e.name);
 }
 
-// Adds a file from memory (stored, not compressed).
 void ZipWriter::addData(const std::string &name, const std::string &data) {
-  if (!ok_) return;
-  header(name, crc32(0, data.data(), data.size()), (uint32_t)data.size());
-  out_.write(data.data(), data.size());
+  if (!ok()) return;
+  const Entry e{name, crc32(0, data.data(), data.size()), (uint32_t)data.size(), position()};
+  if (!ok()) return;
+  writeLocalHeader(e);
+  write(out_.get(), data);
+  entries_.push_back(e);
 }
 
-// Adds a file from disk, copied in blocks (stored, not compressed: audio barely compresses).
+// Copied in blocks. The header stands before the audio but needs its size and checksum, so it is
+// written once empty and again when the audio is through.
+// Why (2026-12-23, performance): until 0.3.1 every audio file was read twice, once for the checksum and once to copy
+// it.
 void ZipWriter::addFile(const std::string &name, const std::string &path) {
-  if (!ok_) return;
-  std::ifstream in(path, std::ios::binary);
+  if (!ok()) return;
+  FilePtr in = openFile(path, "rb");
   if (!in) {
-    ok_ = false;
-    err_ = "can't read " + path;
+    error_ = "can't read " + path;
     return;
   }
+  Entry e{name, 0, 0, position()};
+  if (!ok()) return;
+  writeLocalHeader(e);
   std::vector<char> buf(1 << 20);
-  uint32_t crc = 0;
   uint64_t size = 0;
-  while (in.read(buf.data(), buf.size()) || in.gcount()) {
-    crc = crc32(crc, buf.data(), (size_t)in.gcount());
-    size += (uint64_t)in.gcount();
+  while (size_t got = fread(buf.data(), 1, buf.size(), in.get())) {
+    e.crc = crc32(e.crc, buf.data(), got);
+    fwrite(buf.data(), 1, got, out_.get());
+    size += got;
+    if (size > kMaxSize) {
+      error_ = path + " is larger than 4 GB";
+      return;
+    }
   }
-  if (size > 0xFFFFFFFFull) {
-    ok_ = false;
-    err_ = path + " is larger than 4 GB";
-    return;
-  }
-  header(name, crc, (uint32_t)size);
-  in.clear();
-  in.seekg(0);
-  while (in.read(buf.data(), buf.size()) || in.gcount()) out_.write(buf.data(), in.gcount());
+  e.size = (uint32_t)size;
+  const uint64_t end = (uint64_t)tellPos(out_.get());
+  seekTo(out_.get(), e.offset);
+  writeLocalHeader(e);
+  seekTo(out_.get(), end);
+  entries_.push_back(e);
 }
 
-// Writes the central directory and the end record; the zip is only valid after this.
 bool ZipWriter::close() {
-  if (closed_) return ok_;
-  closed_ = true;
-  uint32_t cd = (uint32_t)out_.tellp();
+  if (!ok()) return false;
+  const uint32_t start = position();
+  if (!ok()) return false;
+  Bytes dir;
   for (auto &e : entries_) {
-    w32(out_, 0x02014b50);
-    w16(out_, 20);
-    w16(out_, 20);
-    w16(out_, 0x0800);
-    w16(out_, 0);
-    w16(out_, 0);
-    w16(out_, 0x21);
-    w32(out_, e.crc);
-    w32(out_, e.size);
-    w32(out_, e.size);
-    w16(out_, (uint16_t)e.name.size());
-    w16(out_, 0);
-    w16(out_, 0);
-    w16(out_, 0);
-    w16(out_, 0);
-    w32(out_, 0);
-    w32(out_, e.offset);
-    out_.write(e.name.data(), e.name.size());
+    put32(dir, 0x02014b50);
+    put16(dir, 20);  // version made by
+    putEntry(&dir, e.crc, e.size, e.name.size());
+    put16(dir, 0);  // comment length
+    put16(dir, 0);  // disk
+    put16(dir, 0);  // attributes
+    put32(dir, 0);
+    put32(dir, e.offset);
+    dir += e.name;
   }
-  uint32_t cdSize = (uint32_t)out_.tellp() - cd;
-  w32(out_, 0x06054b50);
-  w16(out_, 0);
-  w16(out_, 0);
-  w16(out_, (uint16_t)entries_.size());
-  w16(out_, (uint16_t)entries_.size());
-  w32(out_, cdSize);
-  w32(out_, cd);
-  w16(out_, 0);
-  out_.close();
-  if (!out_) ok_ = false;
-  return ok_;
+  const uint32_t size = (uint32_t)dir.size();
+  put32(dir, 0x06054b50);
+  put16(dir, 0);  // this disk ...
+  put16(dir, 0);  // ... and the one the directory starts on
+  put16(dir, (unsigned)entries_.size());
+  put16(dir, (unsigned)entries_.size());
+  put32(dir, size);
+  put32(dir, start);
+  put16(dir, 0);  // no comment
+  write(out_.get(), dir);
+  if (fflush(out_.get()) || ferror(out_.get())) error_ = "write failed";
+  out_.reset();
+  return ok();
 }
 
 }  // namespace aafugo
