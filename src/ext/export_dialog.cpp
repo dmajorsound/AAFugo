@@ -49,8 +49,10 @@ const double kListT = 202, kRowH = 26;
 const int kListRows = 11;                              // track rows the list shows at once
 const double kListB = kListT + kListRows * kRowH + 2;  // the list's bottom edge
 const double kSaveT = 540, kSaveB = 572;               // the row with the folder and the file name
-const double kActT = 586, kActB = 618;                 // the row with Cancel and Export
-const double kNameL = 624, kNameR = kR;                // the file name box
+const double kActT = 590, kActB = 618;                 // the row with Cancel and Export
+// Why (2026-12-21, Bernd on 0.3.0: "textfelder zu klein"): the name box was the narrowest box of the row although
+// the name is the one thing typed here. The folder box gave it room (a long folder is shortened in its middle).
+const double kNameL = 548, kNameR = kR;  // the file name box
 
 // The id of the file name field.
 const int IDC_NAMEEDIT = 1001;
@@ -131,6 +133,7 @@ class ExportWindow : public Window {
               bool enabled, int id, const std::string &tip, bool monoHint = false);
   std::string summary();
   void setTarget(int target);
+  double extW = 0;  // the width of the extension next to the name field, as measured at the last paint
   bool readBack();
 
   // Closes the window, as Export (after the checks) or as Cancel.
@@ -156,9 +159,14 @@ class ExportWindow : public Window {
     if (!nameEdit) return;
     SendMessage(nameEdit, WM_SETFONT, (WPARAM)fMono, 0);
     Gfx g{nullptr, scale, ox, oy};
-    double fh = 18;  // the field's height: one line of the mono font
+    // The field fills its box up to the extension (".aaf"), and is tall enough for the font with the system's own
+    // inner margin, so the letters are not cut at the bottom.
+    double fh = 22;
     double t = (kSaveT + kSaveB - fh) / 2;
-    RECT r = g.R(kNameL + 9, t, kNameR - 90, t + fh);
+    // The extension's width as last measured while painting; before the first paint, an estimate from the mono
+    // font's fixed advance (there is no drawing context here to measure it).
+    double ew = extW > 0 ? extW : 7.3 * (double)strlen(c.extension());
+    RECT r = g.R(kNameL + 8, t, kNameR - 16 - ew, t + fh);
     SetWindowPos(nameEdit, NULL, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
   }
 
@@ -310,7 +318,9 @@ void ExportWindow::paintTracks(const Gfx &g) {
     checkBox(g, ix, y + 5, t.include, true);
     COLORREF dot = t.color ? rgbToRef(t.color) : kEdge;
     g.disc(ix + 30, y + kRowH / 2, 5, dot);
-    std::string items = t.isFolder && t.items == 0 ? "folder" : fmt("%d item%s", t.items, t.items == 1 ? "" : "s");
+    // "1 item " keeps a space where "items" has its s: in the mono font the numbers then stand in one column
+    // (Bernd, 2026-12-21: "1 item" stood one letter further right than "0 items").
+    std::string items = t.isFolder && t.items == 0 ? "folder " : fmt("%d item%s", t.items, t.items == 1 ? " " : "s");
     double iw = g.width(fMonoSmall, items);
     g.text(fMonoSmall, kMute, items, rowR - 12 - iw, y, rowR - 12, y + kRowH, DT_RIGHT);
     g.text(t.isFolder ? fBold : fBody, t.include ? kInk : kMute, t.name, ix + 42, y, rowR - 20 - iw, y + kRowH,
@@ -371,13 +381,17 @@ void ExportWindow::paintOptions(const Gfx &g) {
 
   // Folder levels: an AAF has no folders, so a folder's fader (or an envelope that never moves) can be added into
   // the tracks below it, so they sound as in REAPER. Off, the tracks go out at their own level.
-  bool folders = !c.folderLevels.empty();
-  std::string foldHint = !aaf       ? "AAF only: DAWproject keeps the folders."
-                         : !folders ? "Every folder sits at 0 dB: nothing to add."
-                                    : c.folderLevels;
-  option(g, l, 472, r, "Add folder levels to the tracks", foldHint, aaf && folders && c.foldFolders, aaf && folders,
-         H_FOLD, "On: folder levels go into the tracks, like a VCA. Off: the tracks keep their own level.",
-         aaf && folders);
+  // Why (2026-12-21, Bernd on 0.3.0: "add folder checkbox funktioniert nicht"): the box was grey whenever no folder
+  // had a level of its own, which looked broken. For an AAF it can now always be clicked and is remembered; the line
+  // under it says whether it changes anything in this session.
+  bool folders = !c.folderLevels.empty(), anyFolder = false;
+  for (auto &t : c.tracks) anyFolder = anyFolder || t.isFolder;
+  std::string foldHint = !aaf        ? "AAF only: DAWproject keeps the folders."
+                         : folders   ? c.folderLevels
+                         : anyFolder ? "Every folder sits at 0 dB: nothing changes in this session."
+                                     : "No folder tracks in this session: nothing changes.";
+  option(g, l, 472, r, "Add folder levels to the tracks", foldHint, aaf && c.foldFolders, aaf, H_FOLD,
+         "On: folder levels go into the tracks, like a VCA. Off: the tracks keep their own level.", folders);
 
   // While the mouse is over this option, a box above it explains exactly what happens, on and off. The hint row at
   // the bottom has room for two lines only, and this choice changes the levels of the mix, so it says more.
@@ -389,7 +403,7 @@ void ExportWindow::paintOptions(const Gfx &g) {
         "in REAPER.",
         "Off: every track goes out at its own level. The folder levels are lost, the mix starts from the raw tracks.",
         "Either way, folder pan and folder automation that moves stay out (Pre-Flight lists them).",
-        "Grey for DAWproject, which keeps real folders, and when every folder sits at 0 dB.",
+        "Grey for DAWproject, which keeps real folders.",
     };
     const double bt = 176, bb = 462, pad = 16;
     g.rbox(l - 8, bt, r, bb, 10, kBlueLine, kPanel);
@@ -409,16 +423,23 @@ void ExportWindow::paintOptions(const Gfx &g) {
 void ExportWindow::paintSave(const Gfx &g) {
   g.fill(0, kSaveT - 12, kW, kSaveT - 11, kLine);
   label(g, "Save to", kL, kSaveT + 7, 88);
-  const double pl = 88, pr = 470;
+  const double pl = 88, pr = 400;
   g.rbox(pl, kSaveT, pr, kSaveB, 8, hovered(H_FOLDER) ? kBlueLine : kEdge, kPanel);
   g.text(fMono, kInk, fitPath(g, fMono, c.folder, pr - pl - 20), pl + 10, kSaveT, pr - 10, kSaveB, DT_LEFT);
   addHit(g, pl, kSaveT, pr, kSaveB, H_FOLDER, 0, "The folder the export goes into. Click to choose another.");
-  button(g, 478, kSaveT, 566, kSaveB, "Choose\xe2\x80\xa6", H_FOLDER, "Choose the folder for the export.", false);
+  button(g, 408, kSaveT, 490, kSaveB, "Choose\xe2\x80\xa6", H_FOLDER, "Choose the folder for the export.", false);
 
-  label(g, "Name", 580, kSaveT + 7, kNameL);
+  label(g, "Name", 504, kSaveT + 7, kNameL);
   g.rbox(kNameL, kSaveT, kNameR, kSaveB, 8, kBlue, kPanel);
   double ew = g.width(fMono, c.extension());
   g.text(fMono, kMute, c.extension(), kNameR - 10 - ew, kSaveT, kNameR - 10, kSaveB, DT_RIGHT);
+  // Why (2026-12-21, Bernd on 0.3.1: ".dawproject" was cut to "oject"): the text field kept the width it had for
+  // ".aaf" after switching to DAWproject and covered the longer extension. When the extension's width changes, the
+  // field is placed again.
+  if (std::fabs(ew - extW) > 0.5) {
+    extW = ew;
+    onLayout();
+  }
   addHit(g, kNameL, kSaveT, kNameR, kSaveB, H_NAME, 0, "The file name. The extension is added.");
 #ifdef AAFUGO_DIALOG_TEST
   // The test picture has no text field: the name is drawn where the field sits.
@@ -442,12 +463,12 @@ std::string ExportWindow::summary() {
 // Draws the row with the hint (or what will be written), Cancel and Export.
 void ExportWindow::paintActions(const Gfx &g) {
   std::string main = c.isAaf() ? "Export AAF" : "Export DAWproject";
-  double pw = std::max(150.0, g.width(fBold, main) + 44);
+  double pw = std::max(104.0, g.width(fBold, main) + 36);
   int on = tracksOn(c);
   button(g, kR - pw, kActT, kR, kActB, main, H_EXPORT,
          on ? "Saves the project, checks it (Pre-Flight) and writes the export (Return)." : "Switch on a track first.",
          true, on > 0);
-  double cw = g.width(fBody, "Cancel") + 36;
+  double cw = g.width(fBody, "Cancel") + 30;
   button(g, kR - pw - 10 - cw, kActT, kR - pw - 10, kActB, "Cancel", H_CANCEL, "Closes the window (Esc).", false);
 
   // The hint for what the mouse is over, else the summary (one or two lines).

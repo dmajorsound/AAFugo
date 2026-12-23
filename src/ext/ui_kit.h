@@ -97,6 +97,12 @@ std::vector<std::string> fitLines(const Gfx &g, HFONT f, const std::string &text
 // Shortens a path in the middle ("/Users/bernd/…/AAFugo export") until it fits `width`.
 std::string fitPath(const Gfx &g, HFONT f, const std::string &path, double width);
 
+// Shortens a one-line text with "…" until it fits `width`. At the end by default ("3 plugins on tracks…"), or in the
+// middle with `middle`, so the start and the end of a name stay readable ("WalkAstronaut_S…Effekte.RPP").
+// Why (2026-12-21, Bernd on 0.3.0): long session names and notes were cut off hard at the edge of their box, so a
+// name lost its first letters or its end without a sign that something was missing.
+std::string fitText(const Gfx &g, HFONT f, const std::string &text, double width, bool middle = false);
+
 // Lets the user pick a folder, starting at `start`. Returns false when they cancel.
 bool pickFolder(HWND hwnd, const char *title, const std::string &start, std::string *out);
 

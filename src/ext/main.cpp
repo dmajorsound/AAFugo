@@ -69,6 +69,7 @@ extern char **environ;
 #define REAPERAPI_WANT_GetActiveTake
 #define REAPERAPI_WANT_GetMediaItemTake_Source
 #define REAPERAPI_WANT_GetMediaSourceType
+#define REAPERAPI_WANT_GetMediaSourceParent
 #define REAPERAPI_WANT_InsertTrackAtIndex
 #define REAPERAPI_WANT_GetSetMediaTrackInfo_String
 #define REAPERAPI_WANT_MoveMediaItemToTrack
@@ -271,18 +272,28 @@ static bool renderGuide(const fs::path &dir, const std::string &name, double sta
   return true;
 }
 
-// The session's video files: every unmuted video item's file, each file once, in timeline
-// order of their first item. `firstPos` gets the position of the first one.
+// The session's video files: every video item's file, each file once, in timeline order of their
+// first item. `firstPos` gets the position of the first one.
+// Why (2026-12-21, bug report by Bernd on 0.3.0): a session with a video item showed "There is no
+// video in this session". Muted video items and video items cut as a section (reversed, looped or
+// with a changed start) were skipped. A muted item is still the film's picture, and a section
+// wraps the real file in a parent source, so both count now.
 static std::vector<std::string> videoFiles(double *firstPos) {
   std::vector<std::pair<double, std::string>> found;
   for (int i = 0; i < CountMediaItems(nullptr); i++) {
     MediaItem *it = GetMediaItem(nullptr, i);
     MediaItem_Take *tk = GetActiveTake(it);
-    if (!tk || GetMediaItemInfo_Value(it, "B_MUTE") != 0) continue;
+    if (!tk) continue;
     PCM_source *src = GetMediaItemTake_Source(tk);
     char type[64] = "";
     if (src) GetMediaSourceType(src, type, sizeof type);
-    if (strcmp(type, "VIDEO")) continue;
+    // A section source holds the real file one level up (there can be more than one level).
+    for (int up = 0; src && !strcmp(type, "SECTION") && up < 4; up++) {
+      src = GetMediaSourceParent(src);
+      type[0] = 0;
+      if (src) GetMediaSourceType(src, type, sizeof type);
+    }
+    if (!src || strcmp(type, "VIDEO")) continue;
     char file[4096] = "";
     GetMediaSourceFileName(src, file, sizeof file);
     if (!file[0]) continue;
@@ -490,7 +501,7 @@ static bool askChoices(aafugo::ExportTarget target, const std::string &projFile,
   if (c->renderItems) SetExtState("AAFUGO", "render", c->render ? "1" : "0", true);
   if (c->hasVideo) SetExtState("AAFUGO", "copyVideo", c->copyVideo ? "1" : "0", true);
   if (c->isAaf()) SetExtState("AAFUGO", "guide", c->guide ? "1" : "0", true);
-  if (c->isAaf() && !c->folderLevels.empty()) SetExtState("AAFUGO", "foldFolders", c->foldFolders ? "1" : "0", true);
+  if (c->isAaf()) SetExtState("AAFUGO", "foldFolders", c->foldFolders ? "1" : "0", true);
   SetProjExtState(nullptr, "AAFUGO", "folder", c->folder == defFolder ? "" : c->folder.c_str());
   for (int t = 0; t < aafugo::kTargetCount; t++)
     SetProjExtState(nullptr, "AAFUGO", kNameKeys[t],
@@ -689,10 +700,16 @@ static void exportSteps(aafugo::ExportTarget target) {
       pass.notes.push_back("The guide mix could not be rendered.");
       aafugo::logError("The guide mix could not be rendered.");
     }
-    char b[200];
-    snprintf(b, sizeof b, "Pan on %d tracks, automated on %d. Volume automation on %d tracks.", r.pans, r.panAutomation,
-             r.volumeAutomation);
-    pass.notes.push_back(b);
+    // Pan and automation in plain words, leaving out what is zero ("Pan on 2 tracks." rather than "Pan on 2 tracks,
+    // automated on 0. Volume automation on 0 tracks."), and saying "1 track", not "1 tracks".
+    auto tracks = [](int n) { return std::to_string(n) + (n == 1 ? " track" : " tracks"); };
+    std::string mix;
+    if (r.pans)
+      mix = "Pan on " + tracks(r.pans) + (r.panAutomation ? ", automated on " + std::to_string(r.panAutomation) : "") +
+            ".";
+    if (r.volumeAutomation)
+      mix += (mix.empty() ? "" : " ") + std::string("Volume automation on ") + tracks(r.volumeAutomation) + ".";
+    if (!mix.empty()) pass.notes.push_back(mix);
     if (r.renamed) pass.notes.push_back("Duplicate track names got a number.");
   }
 

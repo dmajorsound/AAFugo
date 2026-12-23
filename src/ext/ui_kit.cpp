@@ -248,6 +248,41 @@ std::string fitPath(const Gfx &g, HFONT f, const std::string &path, double width
   return head + "\xe2\x80\xa6" + tail;
 }
 
+// Shortens a one-line text with an ellipsis (see ui_kit.h).
+std::string fitText(const Gfx &g, HFONT f, const std::string &text, double width, bool middle) {
+  if (g.width(f, text) <= width) return text;
+  const std::string dots = "\xe2\x80\xa6";
+  // Steps back over one whole UTF-8 character at the end of `s`.
+  auto dropLast = [](std::string &s) {
+    if (s.empty()) return;
+    s.pop_back();
+    while (!s.empty() && ((unsigned char)s.back() & 0xC0) == 0x80) s.pop_back();
+  };
+  // Steps over one whole UTF-8 character at the start of `s`.
+  auto dropFirst = [](std::string &s) {
+    if (s.empty()) return;
+    size_t k = 1;
+    while (k < s.size() && ((unsigned char)s[k] & 0xC0) == 0x80) k++;
+    s.erase(0, k);
+  };
+  if (!middle) {
+    std::string l = text;
+    while (!l.empty() && g.width(f, l + dots) > width) dropLast(l);
+    return l + dots;
+  }
+  // In the middle: take characters away from the longer half, so both ends stay about the same size.
+  size_t half = text.size() / 2;
+  while (half < text.size() && ((unsigned char)text[half] & 0xC0) == 0x80) half++;
+  std::string head = text.substr(0, half), tail = text.substr(half);
+  while ((!head.empty() || !tail.empty()) && g.width(f, head + dots + tail) > width) {
+    if (head.size() >= tail.size())
+      dropLast(head);
+    else
+      dropFirst(tail);
+  }
+  return head + dots + tail;
+}
+
 // ---------------------------------------------------------------- system dialogs
 
 // Lets the user pick a folder (the system's own picker).
@@ -401,6 +436,8 @@ double Window::segments(const Gfx &g, double x, double t, double b, const std::v
 }
 
 // Draws a pill-shaped button: the blue one when `primary`, else a quiet one with a border.
+// Why (2026-12-21, Bernd on 0.3.0: "buttons zu groß"): the windows now make their buttons 28 px high and only as
+// wide as their label needs, instead of 32 px and a fixed 150 px.
 void Window::button(const Gfx &g, double l, double t, double r, double b, const std::string &text, int id,
                     const std::string &hint, bool primary, bool enabled) {
   bool hov = enabled && hovered(id);
@@ -481,8 +518,21 @@ void Window::paintTop(const Gfx &g) {
   g.text(fWord, kInk, "ugo", nx + aw, mid - 21, wordR + 4, mid + 12, DT_LEFT);
   g.text(fTiny, kMute, "V " AAFUGO_VERSION_STRING, nx + 1, mid + 7, wordR + 40, mid + 21, DT_LEFT);
 
-  g.text(fBody, kMute, topCaption(), wordR + 22, mid - 10, W / 2 + 60, mid + 10, DT_LEFT);
-  g.text(fMono, kMute, topRight(), W / 2 + 60, mid - 10, W - 24, mid + 10, DT_RIGHT);
+  std::string caption = topCaption();
+  double capR = wordR + 22 + g.width(fBody, caption);
+  g.text(fBody, kMute, caption, wordR + 22, mid - 10, capR + 4, mid + 10, DT_LEFT);
+
+  // The facts on the right ("Name.RPP · 48 kHz · 24 fps · 00:00:00:00") use the room up to the caption. When they
+  // are too long, the session name in front is shortened in its middle; the numbers after it always stay whole.
+  std::string facts = topRight();
+  double room = (W - 24) - (capR + 24);
+  if (g.width(fMono, facts) > room) {
+    size_t cut = facts.find(" \xc2\xb7 ");
+    std::string name = cut == std::string::npos ? facts : facts.substr(0, cut);
+    std::string rest = cut == std::string::npos ? "" : facts.substr(cut);
+    facts = fitText(g, fMono, name, std::max(40.0, room - g.width(fMono, rest)), true) + rest;
+  }
+  g.text(fMono, kMute, facts, capR + 24, mid - 10, W - 24, mid + 10, DT_RIGHT);
   g.fill(0, 63, W, 64, kLine);
 }
 
@@ -807,6 +857,12 @@ INT_PTR Window::handle(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
       if (par && GetWindowRect(par, &pr))
         SetWindowPos(hwnd, NULL, std::max((int)pr.left, (int)(pr.left + pr.right - w) / 2),
                      std::max((int)pr.top, (int)(pr.top + pr.bottom - ht) / 2), w, ht, SWP_NOZORDER);
+#else
+        // Mac and Linux: the window opens at its layout size in points (880 x 664), the size the windows are drawn for.
+        // Why (2026-12-21, Bernd on 0.3.0: "buttons zu groß ... kompaktere Fenster"): on his Mac the window came up
+        // about a third larger than that, and everything in it, buttons too, was zoomed up with it. It can still be
+        // made bigger by hand; it then zooms as before.
+        SetWindowPos(hwnd, NULL, 0, 0, (int)W, (int)H, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
 #endif
       uiSetText(hwnd, title.c_str());
       onInit();

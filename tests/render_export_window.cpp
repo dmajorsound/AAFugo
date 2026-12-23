@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -243,11 +244,14 @@ int main(int argc, char **argv) {
              : state.find("dp") != std::string::npos ? kTargetDawProject
              : state.find("dv") != std::string::npos ? kTargetResolve
                                                      : kTargetNuendo;
-  c.sessionLine = "SpottingDemo.RPP \xc2\xb7 48 kHz \xc2\xb7 30 fps \xc2\xb7 " + s.tc(0);
+  // The names come from the session file, so a long session name can be tried out in the pictures.
+  std::string file = std::filesystem::u8path(argv[1]).filename().u8string();
+  std::string stem = std::filesystem::u8path(argv[1]).stem().u8string();
+  c.sessionLine = file + " \xc2\xb7 48 kHz \xc2\xb7 30 fps \xc2\xb7 " + s.tc(0);
   c.nonAudioLine = s.nonaudio.empty() ? "" : "1 video item stays in REAPER, not exported.";
-  c.names[0] = "SpottingDemo_ProTools";
-  c.names[1] = c.names[2] = "SpottingDemo_Nuendo-Cubase";
-  c.names[3] = "SpottingDemo_Resolve";
+  c.names[0] = stem + "_ProTools";
+  c.names[1] = c.names[2] = stem + "_Nuendo-Cubase";
+  c.names[3] = stem + "_Resolve";
   c.folder = "/Users/bernd/Documents/REAPER/03 - SpottingDemo/AAFugo export";
   c.hasVideo = true;
   c.videoInfo = "SpottingDemo_Picture.mp4 \xc2\xb7 18 MB";
@@ -275,7 +279,7 @@ int main(int argc, char **argv) {
     TerminalInfo t;
     t.target = c.target;
     t.sessionLine = c.sessionLine;
-    t.passenger = s.name;
+    t.passenger = stem;
     t.gate = s.tc(0);
     t.seat = "48 kHz \xc2\xb7 30 fps";
     int items = 0;
