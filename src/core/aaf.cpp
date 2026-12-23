@@ -271,7 +271,8 @@ Object *AafWriter::makeClip(const Voice &v, const Clip &c, const LaneEdit &e) {
   return withClipGain(v.track, c, e, clip);
 }
 
-// Puts the clip's gain around the clip; 0 dB adds nothing.
+// Puts the clip's gain around the clip; 0 dB adds nothing. Float audio with peaks over 0 dBFS was turned down for the
+// AAF, and the clip gain brings it back up (see Media::clipGain).
 //
 // Resolve: the track level (its volume envelope or its fader, times the folder level when folders are folded in) rides
 // on the clip. Points at the clip's start and end and at every
@@ -282,7 +283,7 @@ Object *AafWriter::makeClip(const Voice &v, const Clip &c, const LaneEdit &e) {
 // Rejected: one general AAF for Nuendo, Resolve and Logic alike (commit a7d878f, the same day); Resolve
 // lost every track level with it, so it got a target of its own.
 Object *AafWriter::withClipGain(const Track &track, const Clip &c, const LaneEdit &e, Object *clip) {
-  double gain = c.gain;
+  double gain = c.gain * media_.clipGain(*c.source);
   if (options_.trackLevelOnClips) {
     gain *= folderLevel(track);
     if (track.volEnv.empty()) {

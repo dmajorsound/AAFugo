@@ -339,6 +339,7 @@ std::shared_ptr<Source> openSource(const std::string &path) {
   if ((ending == ".wav" || ending == ".bwf") && readWavInfo(path, &w)) {
     s->sampleRate = w.sampleRate;
     s->channels = w.channels;
+    s->isFloat = w.isFloat && w.bits == 32;
     s->frames = (long long)w.frames();
     s->timeRef = w.timeRef;
   }

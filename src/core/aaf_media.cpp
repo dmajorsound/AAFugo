@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <filesystem>
 
 #include "files.h"
@@ -35,9 +36,21 @@ std::string fileUrl(std::string path) {
   return url;
 }
 
-// Copies one channel of a WAV file to an open file, behind `header`.
-bool copyChannel(const std::string &path, const WavInfo &wav, int channel, const Bytes &header, FILE *out) {
-  ChannelReader reader(path, wav, channel);
+// Float audio can be louder than 0 dBFS, 24-bit PCM can't. This is how much a file with such peaks has to be turned
+// down, as the gain that brings it back up: whole dB, so the mixer sees a round number on the clip.
+// Why (2026-12-23, together with the float fix): field recorders and REAPER write peaks over 0 dBFS into float files on
+// purpose, and cutting them off would destroy audio that plays fine in REAPER. Clip gain is confirmed by Bernd's tests
+// in Pro Tools, Nuendo and Resolve. The limit is the most clip gain Pro Tools has; anything louder is cut off.
+double gainOverFullScale(double peak) {
+  constexpr double kMostDb = 36.0;
+  if (peak <= 1.0) return 1.0;
+  return std::pow(10.0, std::min(kMostDb, std::ceil(20.0 * std::log10(peak))) / 20.0);
+}
+
+// Copies one channel of a WAV file to an open file, behind `header`. Float audio is turned down by `clipGain`.
+bool copyChannel(const std::string &path, const WavInfo &wav, int channel, double clipGain, const Bytes &header,
+                 FILE *out) {
+  ChannelReader reader(path, wav, channel, 1.0 / clipGain);
   if (!reader.ok()) return false;
   fwrite(header.data(), 1, header.size(), out);
   const char *data;
@@ -72,8 +85,9 @@ Media::File &Media::open(const Source &source) {
     f.source = &source;
     const WavInfo &w = f.wav;
     const bool isWav = readWavInfo(source.path, &f.wav) && !w.rf64;
-    const bool goodBits = w.bits == 8 || w.bits == 16 || w.bits == 24 || w.bits == 32;
+    const bool goodBits = w.bits == 32 || (!w.isFloat && (w.bits == 8 || w.bits == 16 || w.bits == 24));
     f.usable = isWav && goodBits && w.channels > 0 && w.dataPos > 0;
+    if (f.usable && w.isFloat) f.clipGain = gainOverFullScale(floatPeak(source.path, w));
   }
   return f;
 }
@@ -102,8 +116,9 @@ std::string Media::uniqueLinkName(const std::string &name) {
 bool Media::writeLinkedFile(const File &f, int channel, const std::string &name, const std::string &path) const {
   FilePtr out = openFile(path, "wb");
   if (!out) return false;
-  const Bytes header = monoBwfHeader(f.wav.sampleRate, f.wav.bits, f.wav.frames(), f.source->timeRef, name);
-  return copyChannel(f.source->path, f.wav, channel, header, out.get()) && !fflush(out.get()) && !ferror(out.get());
+  const Bytes header = monoBwfHeader(f.wav.sampleRate, f.wav.monoBits(), f.wav.frames(), f.source->timeRef, name);
+  return copyChannel(f.source->path, f.wav, channel, f.clipGain, header, out.get()) && !fflush(out.get()) &&
+         !ferror(out.get());
 }
 
 // Builds the mobs for one channel of a file, from the tape to the MasterMob, and returns the MasterMob's id.
@@ -141,7 +156,7 @@ Bytes Media::addMobs(File &f, int channel) {
   // inside the AAF; linked, the descriptor carries a locator with the file's URL instead.
   // Why (0.2.2, 2026-12-09, commit 1d7f77b): rejected the PCMDescriptor used before; Nuendo opened it, Pro Tools did
   // not reliably.
-  const Bytes header = monoWavHeader(w.sampleRate, w.bits, w.frames());
+  const Bytes header = monoWavHeader(w.sampleRate, w.monoBits(), w.frames());
   const bool linked = !linkedFile.empty();
   Object *descriptor = builder_.make(ClassId::WaveDescriptor);
   descriptor->set(Pid::WaveSummary, header)
@@ -162,9 +177,9 @@ Bytes Media::addMobs(File &f, int channel) {
 
   // the audio itself (embedded only): header + PCM, copied from the source file when the AAF is written
   if (!linked) {
-    const uint64_t size = header.size() + w.frames() * (uint64_t)(w.bits / 8);
-    auto write = [path = f.source->path, wav = w, channel, header](FILE *out, std::string *error) {
-      if (copyChannel(path, wav, channel, header, out)) return true;
+    const uint64_t size = header.size() + w.frames() * (uint64_t)(w.monoBits() / 8);
+    auto write = [path = f.source->path, wav = w, channel, gain = f.clipGain, header](FILE *out, std::string *error) {
+      if (copyChannel(path, wav, channel, gain, header, out)) return true;
       *error = "can't read " + path;
       return false;
     };
