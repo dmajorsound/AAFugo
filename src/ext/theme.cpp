@@ -9,7 +9,42 @@
 
 #include <cmath>
 
+#ifdef _WIN32
+#include "../core/text.h"
+#endif
+
 namespace aafugo {
+
+#ifdef _WIN32
+int uiDrawText(HDC dc, const char *s, RECT *rc, UINT fmt) {
+  std::wstring w = wide(s);
+  return DrawTextW(dc, w.c_str(), (int)w.size(), rc, fmt);
+}
+
+void uiSetText(HWND h, const char *s) {
+  SetWindowTextW(h, wide(s).c_str());
+}
+
+std::string uiGetText(HWND h) {
+  wchar_t text[1024] = {0};
+  GetWindowTextW(h, text, 1024);
+  return narrow(text);
+}
+#else
+int uiDrawText(HDC dc, const char *s, RECT *rc, UINT fmt) {
+  return DrawText(dc, s, -1, rc, fmt);
+}
+
+void uiSetText(HWND h, const char *s) {
+  SetWindowText(h, s);
+}
+
+std::string uiGetText(HWND h) {
+  char text[4096] = {0};
+  GetWindowText(h, text, sizeof(text));
+  return text;
+}
+#endif
 
 // Mixes two colors; t is the share of b (0 = a, 1 = b).
 COLORREF mixColor(COLORREF a, COLORREF b, double t) {
@@ -27,7 +62,11 @@ static Theme g_theme;
 static bool g_dark = true;
 static bool g_set = false;                       // a look was chosen
 static int (*g_reaper)(const char *) = nullptr;  // where REAPER's colors come from
-static int g_mode = 0;                           // 0 REAPER's colors (System), 1 Dark, 2 Light
+static ThemeMode g_mode = kThemeSystem;
+static void (*g_save)(const char *) = nullptr;  // keeps the chosen look for next time
+
+// The names of the looks in REAPER's settings; they must never change.
+static const char *const kNames[kThemeCount] = {"system", "dark", "light"};
 
 // The colors that only depend on whether the background is dark: the blue, red, amber and green, and the text on the
 // blue. The dark look uses a brighter blue, so it stands out from the graphite as much as #4C93DC does from white.
@@ -90,9 +129,9 @@ static void buildFromReaper(COLORREF face, COLORREF panel, COLORREF soft, COLORR
 void setThemeFromReaper(int (*get)(const char *key)) {
   g_reaper = get;
   g_set = true;
-  if (g_mode == 2) return buildLight();
+  if (g_mode == kThemeLight) return buildLight();
   buildDark();
-  if (g_mode == 1 || !get) return;
+  if (g_mode == kThemeDark || !get) return;
   auto c = [&](const char *key, COLORREF def) {
     int v = get(key);
     return v < 0 ? def : (COLORREF)v;
@@ -101,15 +140,27 @@ void setThemeFromReaper(int (*get)(const char *key)) {
                   c("col_main_text2", g_theme.ink));
 }
 
-// Sets the look (out-of-range values mean System) and rebuilds the colors.
-void setThemeMode(int mode) {
-  g_mode = mode < 0 || mode > 2 ? 0 : mode;
+// Sets the look and rebuilds the colors.
+void setThemeMode(ThemeMode mode) {
+  g_mode = mode;
   setThemeFromReaper(g_reaper);
 }
 
-// Returns the look.
-int themeMode() {
+void setThemeMode(const std::string &name) {
+  setThemeMode(name == kNames[kThemeDark] ? kThemeDark : name == kNames[kThemeLight] ? kThemeLight : kThemeSystem);
+}
+
+ThemeMode themeMode() {
   return g_mode;
+}
+
+void chooseTheme(ThemeMode mode) {
+  setThemeMode(mode);
+  if (g_save) g_save(kNames[mode]);
+}
+
+void setThemeSaver(void (*save)(const char *name)) {
+  g_save = save;
 }
 
 // True when the current background is dark.

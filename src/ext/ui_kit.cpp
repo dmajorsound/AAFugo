@@ -14,21 +14,17 @@
 #include <cmath>
 #include <cstring>
 
+#include "../core/text.h"
 #include "fonts.h"
 #include "log.h"
 #include "logo.h"
-#include "round.h"
-#include "update.h"
+#include "menu.h"
+#include "system.h"
 
 #ifdef _WIN32
-#include <shellapi.h>
 #include <shobjidl.h>
 #else
-#include <spawn.h>
-#include <sys/wait.h>
-
 #include "swell-dlggen.h"
-extern char **environ;
 
 #ifndef SWELL_DLG_WS_DEFAULT_SCALING
 #define SWELL_DLG_WS_DEFAULT_SCALING 0
@@ -49,239 +45,22 @@ SWELL_DEFINE_DIALOG_RESOURCE_END(IDD_AAFUGO_WINDOW)
 #define GWLP_USERDATA GWL_USERDATA
 #endif
 
-#undef min
-#undef max
-
 namespace aafugo {
-
-// The extension's module handle (see export_dialog.h), needed to create the windows.
-HINSTANCE g_uiModule = nullptr;
 
 namespace ui {
 
-// Short names for the current look's colors.
-#define kFace (theme().face)
-#define kPanel (theme().panel)
-#define kSoft (theme().soft)
-#define kLine (theme().line)
-#define kEdge (theme().edge)
-#define kInk (theme().ink)
-#define kMute (theme().mute)
-#define kBlue (theme().blue)
-#define kBlueSoft (theme().blueSoft)
-#define kBlueLine (theme().blueLine)
-#define kOnBlue (theme().onBlue)
-#define kRed (theme().red)
+// The extension's module handle, needed to create the windows.
+static HINSTANCE g_module = nullptr;
+
+void setWindowModule(HINSTANCE module) {
+  g_module = module;
+}
 
 // The windows' timers: the update check, the blinking update dot and the download progress.
-const int kUpdTimer = 10, kBlinkTimer = 11, kDlTimer = 12;
-const double kPi = 3.14159265358979323846;
+const int kUpdateTimer = 10, kBlinkTimer = 11, kDownloadTimer = 12;
 
-// ---------------------------------------------------------------- drawing in layout pixels
-
-int Gfx::S(double v) const {
-  return (int)std::lround(v * s);
-}
-int Gfx::X(double v) const {
-  return (int)std::lround(v * s + ox);
-}
-int Gfx::Y(double v) const {
-  return (int)std::lround(v * s + oy);
-}
-RECT Gfx::R(double l, double t, double r, double b) const {
-  return {(LONG)X(l), (LONG)Y(t), (LONG)X(r), (LONG)Y(b)};
-}
-
-// Fills a rectangle.
-void Gfx::fill(double l, double t, double r, double b, COLORREF c) const {
-  RECT rc = R(l, t, r, b);
-  HBRUSH br = CreateSolidBrush(c);
-  FillRect(dc, &rc, br);
-  DeleteObject(br);
-}
-
-// Fills a rounded rectangle.
-void Gfx::rfill(double l, double t, double r, double b, double rad, COLORREF c) const {
-  uiRoundFill(dc, l * s + ox, t * s + oy, r * s + ox, b * s + oy, rad * s, c);
-}
-
-// A rounded rectangle with a border one device pixel wide: the border color first, the inside over it.
-void Gfx::rbox(double l, double t, double r, double b, double rad, COLORREF line, COLORREF in) const {
-  rfill(l, t, r, b, rad, line);
-  double i = 1.0 / s;
-  rfill(l + i, t + i, r - i, b - i, std::max(0.0, rad - i), in);
-}
-
-// A filled circle.
-void Gfx::disc(double cx, double cy, double r, COLORREF c) const {
-  rfill(cx - r, cy - r, cx + r, cy + r, r, c);
-}
-
-// A circle line of the given width, drawn as a smooth line through 48 points.
-void Gfx::ring(double cx, double cy, double r, double width, COLORREF c) const {
-  std::vector<double> xy;
-  for (int i = 0; i <= 48; i++) {
-    double a = i * kPi / 24;
-    xy.push_back((cx + r * std::cos(a)) * s + ox);
-    xy.push_back((cy + r * std::sin(a)) * s + oy);
-  }
-  uiPolyline(dc, xy.data(), (int)xy.size() / 2, c, width * s);
-}
-
-// A smooth filled polygon.
-void Gfx::poly(std::initializer_list<std::pair<double, double>> pts, COLORREF c) const {
-  std::vector<double> xy;
-  for (auto &p : pts) {
-    xy.push_back(p.first * s + ox);
-    xy.push_back(p.second * s + oy);
-  }
-  uiPolyFill(dc, xy.data(), (int)pts.size(), c);
-}
-
-// A smooth line through points.
-void Gfx::line(std::initializer_list<std::pair<double, double>> pts, COLORREF c, double width) const {
-  std::vector<double> xy;
-  for (auto &p : pts) {
-    xy.push_back(p.first * s + ox);
-    xy.push_back(p.second * s + oy);
-  }
-  uiPolyline(dc, xy.data(), (int)pts.size(), c, width * s);
-}
-
-// A dashed straight line: short pieces of `dash` with `gap` between them.
-void Gfx::dashes(double x1, double y1, double x2, double y2, double dash, double gap, COLORREF c, double width) const {
-  double len = std::hypot(x2 - x1, y2 - y1);
-  if (len <= 0) return;
-  double ux = (x2 - x1) / len, uy = (y2 - y1) / len;
-  for (double p = 0; p < len; p += dash + gap) {
-    double q = std::min(len, p + dash);
-    line({{x1 + ux * p, y1 + uy * p}, {x1 + ux * q, y1 + uy * q}}, c, width);
-  }
-}
-
-// One line of text, vertically centered in the rectangle and shortened with "…" when it does not fit.
-void Gfx::text(HFONT f, COLORREF c, const std::string &str, double l, double t, double r, double b, int align) const {
-  HGDIOBJ old = SelectObject(dc, f);
-  SetTextColor(dc, c);
-  SetBkMode(dc, TRANSPARENT);
-  RECT rc = R(l, t, r, b);
-  uiDrawText(dc, str.c_str(), &rc, align | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
-  SelectObject(dc, old);
-}
-
-// Returns the width of a text in layout pixels.
-double Gfx::width(HFONT f, const std::string &str) const {
-  HGDIOBJ old = SelectObject(dc, f);
-  RECT rc = {0, 0, 4000, 100};
-  uiDrawText(dc, str.c_str(), &rc, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
-  SelectObject(dc, old);
-  return (rc.right - rc.left) / s;
-}
-
-// The check mark of a 16 x 16 box at x, y: two strokes drawn as smooth polygons, so it sits in the middle on every
-// system.
-void Gfx::check(double x, double y, COLORREF c) const {
-  const double cx = x + 8, cy = y + 8, w = 1.05;  // half the stroke width
-  auto stroke = [&](double ax, double ay, double bx, double by) {
-    double dx = bx - ax, dy = by - ay, l = std::sqrt(dx * dx + dy * dy);
-    double nx = -dy / l * w, ny = dx / l * w, ex = dx / l * w * 0.5, ey = dy / l * w * 0.5;
-    poly({{cx + ax + nx - ex, cy + ay + ny - ey},
-          {cx + bx + nx + ex, cy + by + ny + ey},
-          {cx + bx - nx + ex, cy + by - ny + ey},
-          {cx + ax - nx - ex, cy + ay - ny - ey}},
-         c);
-  };
-  stroke(-4.0, 0.2, -1.2, 3.0);  // the short stroke
-  stroke(-1.2, 3.0, 4.2, -3.4);  // the long one
-}
-
-// Splits a text into lines that fit (see ui_kit.h).
-std::vector<std::string> fitLines(const Gfx &g, HFONT f, const std::string &text, double width, int maxLines) {
-  std::vector<std::string> lines;
-  size_t i = 0;
-  while (i < text.size() && (int)lines.size() < maxLines) {
-    // The longest run of whole UTF-8 characters that fits.
-    size_t best = i, j = i;
-    while (j < text.size()) {
-      size_t k = j + 1;
-      while (k < text.size() && ((unsigned char)text[k] & 0xC0) == 0x80) k++;
-      if (g.width(f, text.substr(i, k - i)) > width) break;
-      best = j = k;
-    }
-    if (best == i) best = i + 1;  // at least one character
-
-    // Not the last line: break after the last space that fits.
-    if (best < text.size() && (int)lines.size() + 1 < maxLines)
-      for (size_t k = best; k > i + 3; k--)
-        if (text[k - 1] == ' ') {
-          best = k;
-          break;
-        }
-
-    // The last line and text is left over: shorten it with an ellipsis.
-    if ((int)lines.size() + 1 == maxLines && best < text.size()) {
-      std::string l = text.substr(i, best - i);
-      while (!l.empty() && g.width(f, l + "\xe2\x80\xa6") > width) {
-        l.pop_back();
-        while (!l.empty() && ((unsigned char)l.back() & 0xC0) == 0x80) l.pop_back();
-      }
-      lines.push_back(l + "\xe2\x80\xa6");
-      return lines;
-    }
-    lines.push_back(text.substr(i, best - i));
-    i = best;
-    while (i < text.size() && text[i] == ' ') i++;
-  }
-  return lines;
-}
-
-// Shortens a path in the middle, so its start and its last folder stay readable.
-std::string fitPath(const Gfx &g, HFONT f, const std::string &path, double width) {
-  if (g.width(f, path) <= width) return path;
-  size_t cut = path.find_last_of("/\\");
-  std::string tail = cut == std::string::npos ? path : path.substr(cut);
-  std::string head = path.substr(0, path.size() - tail.size());
-  while (!head.empty() && g.width(f, head + "\xe2\x80\xa6" + tail) > width) {
-    head.pop_back();
-    while (!head.empty() && ((unsigned char)head.back() & 0xC0) == 0x80) head.pop_back();
-  }
-  return head + "\xe2\x80\xa6" + tail;
-}
-
-// Shortens a one-line text with an ellipsis (see ui_kit.h).
-std::string fitText(const Gfx &g, HFONT f, const std::string &text, double width, bool middle) {
-  if (g.width(f, text) <= width) return text;
-  const std::string dots = "\xe2\x80\xa6";
-  // Steps back over one whole UTF-8 character at the end of `s`.
-  auto dropLast = [](std::string &s) {
-    if (s.empty()) return;
-    s.pop_back();
-    while (!s.empty() && ((unsigned char)s.back() & 0xC0) == 0x80) s.pop_back();
-  };
-  // Steps over one whole UTF-8 character at the start of `s`.
-  auto dropFirst = [](std::string &s) {
-    if (s.empty()) return;
-    size_t k = 1;
-    while (k < s.size() && ((unsigned char)s[k] & 0xC0) == 0x80) k++;
-    s.erase(0, k);
-  };
-  if (!middle) {
-    std::string l = text;
-    while (!l.empty() && g.width(f, l + dots) > width) dropLast(l);
-    return l + dots;
-  }
-  // In the middle: take characters away from the longer half, so both ends stay about the same size.
-  size_t half = text.size() / 2;
-  while (half < text.size() && ((unsigned char)text[half] & 0xC0) == 0x80) half++;
-  std::string head = text.substr(0, half), tail = text.substr(half);
-  while ((!head.empty() || !tail.empty()) && g.width(f, head + dots + tail) > width) {
-    if (head.size() >= tail.size())
-      dropLast(head);
-    else
-      dropFirst(tail);
-  }
-  return head + dots + tail;
-}
+// The red of the dots in the footer: a newer version, or a serious error.
+const COLORREF kDot = RGB(0xF0, 0x6E, 0x6E);
 
 // ---------------------------------------------------------------- system dialogs
 
@@ -294,10 +73,9 @@ bool pickFolder(HWND hwnd, const char *title, const std::string &start, std::str
   DWORD opts = 0;
   fd->GetOptions(&opts);
   fd->SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
-  fd->SetTitle(uiWide(title).c_str());
+  fd->SetTitle(wide(title).c_str());
   IShellItem *startItem = nullptr;
-  if (!start.empty() &&
-      SUCCEEDED(SHCreateItemFromParsingName(uiWide(start.c_str()).c_str(), NULL, IID_PPV_ARGS(&startItem)))) {
+  if (!start.empty() && SUCCEEDED(SHCreateItemFromParsingName(wide(start).c_str(), NULL, IID_PPV_ARGS(&startItem)))) {
     fd->SetFolder(startItem);
     startItem->Release();
   }
@@ -307,9 +85,7 @@ bool pickFolder(HWND hwnd, const char *title, const std::string &start, std::str
     if (SUCCEEDED(fd->GetResult(&item))) {
       PWSTR p = nullptr;
       if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &p))) {
-        char buf[4096] = {0};
-        WideCharToMultiByte(CP_UTF8, 0, p, -1, buf, sizeof buf, NULL, NULL);
-        *out = buf;
+        *out = narrow(p);
         CoTaskMemFree(p);
         ok = true;
       }
@@ -327,28 +103,19 @@ bool pickFolder(HWND hwnd, const char *title, const std::string &start, std::str
 #endif
 }
 
+// Lets the user pick the folder updates are downloaded to (kept across REAPER sessions).
+void chooseUpdateFolder(HWND hwnd) {
+  std::string dir;
+  if (pickFolder(hwnd, "AAFugo: choose where updates are downloaded to", updateFolder(), &dir))
+    setUpdateFolder(dir, true);
+}
+
 // Shows a short message over a window.
 void tell(HWND hwnd, const std::string &msg) {
 #ifdef _WIN32
-  MessageBoxW(hwnd, uiWide(msg.c_str()).c_str(), L"AAFugo", MB_OK);
+  MessageBoxW(hwnd, wide(msg).c_str(), L"AAFugo", MB_OK);
 #else
     MessageBox(hwnd, msg.c_str(), "AAFugo", MB_OK);
-#endif
-}
-
-// Opens a folder in the Finder or the Explorer, without a shell in between.
-void openFolder(const std::string &path) {
-#ifdef _WIN32
-  ShellExecuteW(NULL, L"open", uiWide(path.c_str()).c_str(), NULL, NULL, SW_SHOWNORMAL);
-#else
-#ifdef __APPLE__
-    const char *tool = "/usr/bin/open";
-#else
-    const char *tool = "xdg-open";
-#endif
-    char *argv[] = {(char *)tool, (char *)path.c_str(), nullptr};
-    pid_t pid;
-    if (posix_spawnp(&pid, tool, nullptr, nullptr, argv, environ) == 0) waitpid(pid, nullptr, 0);
 #endif
 }
 
@@ -458,6 +225,46 @@ void Window::label(const Gfx &g, const std::string &text, double x, double t, do
   g.text(fBold, kInk, text, x, t, r, t + 18, DT_LEFT);
 }
 
+// One fact, the way a boarding pass names it: its name in small capitals and its value in mono under it. A value too
+// long for its place is shortened in the middle (the end of a file name stays readable), and the mouse over it shows it
+// whole.
+void Window::fact(const Gfx &g, const char *name, const std::string &value, double x, double y, double r) {
+  g.text(fCaps, kMute, name, x, y, r, y + 14, DT_LEFT);
+  std::string full = value.empty() ? "\xe2\x80\x93" : value;
+  std::string shown = fitText(g, fMono, full, r - x, true);
+  g.text(fMono, kInk, shown, x, y + 16, r + 4, y + 34, DT_LEFT);
+  if (shown != full) addHit(g, x, y + 14, r, y + 34, H_NONE, 0, full);
+}
+
+// The scroll bar of a list from t to b with its right edge at r: a thin thumb that shows which of its rows are seen.
+// Nothing when all of them fit.
+void Window::scrollThumb(const Gfx &g, double r, double t, double b, int first, int shown, int total) {
+  if (total <= shown) return;
+  const double track = b - t - 12, height = std::max(24.0, track * shown / total);
+  const double top = t + 6 + (track - height) * first / (total - shown);
+  g.rfill(r - 9, top, r - 5, top + height, 2, mixColor(kPanel, kInk, 0.25));
+}
+
+// Draws the two buttons at the bottom right: the main one at the edge and the other one to its left, each as wide as
+// its label needs. Returns where the room for the text on their left ends.
+double Window::actionButtons(const Gfx &g, const Action &main, const Action &other) {
+  const double mainL = kR - std::max(main.minWidth, g.width(fBold, main.label) + 36);
+  button(g, mainL, kActT, kR, kActB, main.label, main.id, main.tip, true, main.enabled);
+  const double otherL = mainL - 10 - std::max(other.minWidth, g.width(fBody, other.label) + 30);
+  button(g, otherL, kActT, mainL - 10, kActB, other.label, other.id, other.tip, false, other.enabled);
+  return otherL - 16;
+}
+
+// The text left of the buttons, on one or two lines up to r: the hint for what the mouse is over, else `text`.
+void Window::actionText(const Gfx &g, const std::string &text, double r) {
+  const std::vector<std::string> lines = fitLines(g, fSmall, tip.empty() ? text : tip, r - kL, 2);
+  double y = (kActT + kActB) / 2 - lines.size() * 8.5;
+  for (const std::string &line : lines) {
+    g.text(fSmall, tip.empty() ? kMute : kInk, line, kL, y, r, y + 17, DT_LEFT);
+    y += 17;
+  }
+}
+
 // Draws the AAFugo icon as a tile of `size` at x, y: a paper plane with sound circles at its nose taking off over two
 // clips, on graphite. Drawn from the icon's 120 x 120 artwork.
 void Window::paintIcon(const Gfx &g, double x, double y, double size) {
@@ -503,7 +310,7 @@ HWND Window::makeEdit(int id) {
 // Draws the bar on top: the icon and the name (a click opens the look menu), the window's caption, and its facts on
 // the right.
 void Window::paintTop(const Gfx &g) {
-  const double L = 24, mid = 32;
+  const double L = kL, mid = 32;
   double nx = L + 44, wordR = nx + g.width(fWord, "AAFugo");
   if (lookMenu || hovered(H_LOOK))
     g.rbox(L - 6, mid - 22, wordR + 8, mid + 22, 8, lookMenu ? kBlueLine : kEdge, lookMenu ? kBlueSoft : kSoft);
@@ -513,6 +320,8 @@ void Window::paintTop(const Gfx &g) {
 
   // "AAF" in blue, "ugo" in the text color, and the version under it. The boxes of the name reach a little below
   // the version's top, so the tail of the "g" is not cut off; the "g" stands to the right of the short version.
+  // The name is written "AAFugo" since Bernd's decision of 2026-12-14 (commit e17631b); the tail of the "g" was
+  // cut off at first and got its room the same day (commit 22a14d1).
   double aw = g.width(fWord, "AAF");
   g.text(fWord, kBlue, "AAF", nx, mid - 21, nx + aw + 2, mid + 12, DT_LEFT);
   g.text(fWord, kInk, "ugo", nx + aw, mid - 21, wordR + 4, mid + 12, DT_LEFT);
@@ -537,89 +346,90 @@ void Window::paintTop(const Gfx &g) {
 }
 
 // The update note's text: "0.3 is out", or the state of its download; *hint gets what a click does.
-std::string Window::updateText(std::string *hint) {
-  std::string v = updTag;
-  if (!v.empty() && (v[0] == 'v' || v[0] == 'V')) v.erase(0, 1);
-  double prog = 0;
-  std::string path, err;
-  int dl = updateDownloadState(&prog, &path, &err);
-  bool direct = !updateAssetUrl().empty();  // an installer for this system on GitHub
-  if (dl == 1) {
-    *hint = "AAFugo " + v + " is coming from GitHub into " + updateFolder() + ".";
-    return prog >= 0 ? fmt("Downloading %s \xe2\x80\xa6 %d%%", v.c_str(), (int)(prog * 100 + 0.5))
-                     : "Downloading " + v + " \xe2\x80\xa6";
+std::string Window::updateText(const Download &d, std::string *hint) {
+  const std::string name = "AAFugo " + release.version;
+  switch (d.state) {
+    case DownloadState::kRunning:
+      *hint = name + " is coming from GitHub into " + updateFolder() + ".";
+      return "Downloading " + release.version + " \xe2\x80\xa6" +
+             (d.progress >= 0 ? fmt(" %d%%", (int)(d.progress * 100 + 0.5)) : "");
+    case DownloadState::kDone:
+      *hint = name + " is in " + updateFolder() + ". Click to install it (quit REAPER first). Right-click for more.";
+      return release.version + " downloaded";
+    case DownloadState::kFailed:
+      *hint = name + " could not be downloaded (" + d.error + "). Click to try again.";
+      return "Download failed";
+    case DownloadState::kNotStarted:
+      break;
   }
-  if (dl == 2) {
-    *hint =
-        "AAFugo " + v + " is in " + updateFolder() + ". Click to install it (quit REAPER first). Right-click for more.";
-    return v + " downloaded";
-  }
-  if (dl == 3) {
-    *hint = "AAFugo " + v + " could not be downloaded (" + err + "). Click to try again.";
-    return "Download failed";
-  }
-  *hint = direct ? "AAFugo " + v +
-                       " is out. Click to download and install it. Right-click: download only, the download folder, "
-                       "what's new."
-                 : "AAFugo " + v + " is out. Click to open the download page.";
-  return v + " is out";
+  *hint = name + (release.installer.empty() ? " is out. Click to open the download page."
+                                            : " is out. Click to download and install it. Right-click: download only, "
+                                              "the download folder, what's new.");
+  return release.version + " is out";
 }
 
-// Draws the footer: the version on the left, and on the right the note about a newer AAFugo (a light red dot that
-// blinks), dmajorsound.com and the dmajorsound mark.
-void Window::paintFooter(const Gfx &g) {
-  const double t = footerTop(), b = H, mid = (t + b) / 2;
-  g.fill(0, t, W, t + 1, kLine);
-  const std::string ver = "V " AAFUGO_VERSION_STRING " \xc2\xb7 developed with AI assistance";
-  g.text(fTiny, kMute, ver, 24, t, W / 2, b, DT_LEFT);
-
-  // Errors in AAFugo's log, next to the version: red with a blinking dot when one is serious, else quiet grey text
-  // that does not distract. A click saves or sends the log.
-  if (logErrors > 0) {
-    double x = 24 + g.width(fTiny, ver) + 18;
-    std::string note = fmt("%d error%s \xc2\xb7 Log", logErrors, logErrors == 1 ? "" : "s");
-    const COLORREF dot = RGB(0xF0, 0x6E, 0x6E);
-    if (!logSerious)
-      x -= 13;  // no dot
-    else if (blinkOn)
-      g.disc(x + 3.5, mid, 3.5, dot);
-    else
-      g.rbox(x, mid - 3.5, x + 7, mid + 3.5, 3.5, dot, kFace);
-    g.text(fTiny, logSerious ? kRed : kMute, note, x + 13, t, x + 13 + g.width(fTiny, note) + 4, b, DT_LEFT);
-    addHit(g, x - 4, t + 4, x + 17 + g.width(fTiny, note), b - 4, H_LOG, 0,
-           logSerious ? "AAFugo ran into a serious problem. Click to save the log as a file or to send it to "
-                        "support@dmajorsound.com."
-                      : "Something did not work (see the log). Click to save the log or to send it to "
-                        "support@dmajorsound.com.");
-  }
-  int left = drawDmajorLogo(g.dc, g.X(W - 24), g.Y(mid), g.S(13), kMute, kMute, fTiny);
-  double right = (left - g.ox) / g.s - 14;
-  if (updTag.empty()) return;
-  std::string hint, note = updateText(&hint);
-  double tw = g.width(fTiny, note), x = right - tw - 13;
-  const COLORREF dot = RGB(0xF0, 0x6E, 0x6E);
-  double prog = 0;
-  int dl = updateDownloadState(&prog, nullptr, nullptr);
-  if (dl == 1 || dl == 2)  // downloading: a ring that fills up; there: a full dot, no more blinking
-    g.rbox(x, mid - 3.5, x + 7, mid + 3.5, 3.5, dot, dl == 2 || prog >= 0.5 ? dot : kFace);
-  else if (blinkOn)
-    g.disc(x + 3.5, mid, 3.5, dot);
+// A small dot of a footer note, or just its ring.
+void Window::paintDot(const Gfx &g, double x, double mid, bool full) {
+  if (full)
+    g.disc(x + 3.5, mid, 3.5, kDot);
   else
-    g.rbox(x, mid - 3.5, x + 7, mid + 3.5, 3.5, dot, kFace);
-  g.text(fTiny, kRed, note, x + 13, t, right + 6, b, DT_LEFT);
-  addHit(g, x - 4, t + 4, right + 4, b - 4, H_UPDATE, 0, hint);
+    g.rbox(x, mid - 3.5, x + 7, mid + 3.5, 3.5, kDot, kFace);
+}
+
+// Draws the footer: the version on the left with the note about errors, and on the right the note about a newer
+// AAFugo, dmajorsound.com and the dmajorsound mark.
+void Window::paintFooter(const Gfx &g) {
+  const double t = footerTop(), mid = (t + H) / 2;
+  g.fill(0, t, W, t + 1, kLine);
+  const std::string version = "V " AAFUGO_VERSION_STRING " \xc2\xb7 developed with AI assistance";
+  g.text(fTiny, kMute, version, kL, t, W / 2, H, DT_LEFT);
+  if (logErrors > 0) paintLogNote(g, kL + g.width(fTiny, version) + 18);
+  int left = drawDmajorLogo(g.dc, g.X(W - kL), g.Y(mid), g.S(13), kMute, kMute, fTiny);
+  if (!release.version.empty()) paintUpdateNote(g, (left - g.ox) / g.s - 14);
+}
+
+// Errors in AAFugo's log, next to the version: red with a blinking dot when one is serious, else quiet grey text
+// that does not distract. A click saves or sends the log.
+// Bernd's choice (2026-12-14, commit f88cf7a): at first every error blinked; now only a crash, an export that was
+// not written or an unexpected error does.
+void Window::paintLogNote(const Gfx &g, double x) {
+  const double t = footerTop();
+  const std::string note = fmt("%d error%s \xc2\xb7 Log", logErrors, plural((size_t)logErrors));
+  if (logSerious) paintDot(g, x, (t + H) / 2, blinkOn);
+  const double l = logSerious ? x + 13 : x, w = g.width(fTiny, note);
+  g.text(fTiny, logSerious ? kRed : kMute, note, l, t, l + w + 4, H, DT_LEFT);
+  addHit(g, l - 17, t + 4, l + 4 + w, H - 4, H_LOG, 0,
+         logSerious ? "AAFugo ran into a serious problem. Click to save the log as a file or to send it to "
+                      "support@dmajorsound.com."
+                    : "Something did not work (see the log). Click to save the log or to send it to "
+                      "support@dmajorsound.com.");
+}
+
+// The note about a newer AAFugo, up to `right`: a light red dot that blinks until the download starts. While it runs
+// the dot is a ring that fills up; when the installer is there it stays full.
+void Window::paintUpdateNote(const Gfx &g, double right) {
+  const Download d = updateDownload();
+  std::string hint;
+  const std::string note = updateText(d, &hint);
+  const double t = footerTop(), x = right - g.width(fTiny, note) - 13;
+  const bool full = d.state == DownloadState::kDone      ? true
+                    : d.state == DownloadState::kRunning ? d.progress >= 0.5
+                                                         : blinkOn;
+  paintDot(g, x, (t + H) / 2, full);
+  g.text(fTiny, kRed, note, x + 13, t, right + 6, H, DT_LEFT);
+  addHit(g, x - 4, t + 4, right + 4, H - 4, H_UPDATE, 0, hint);
 }
 
 // Draws the look menu under the AAFugo mark: System, Dark and Light, each with a word about it.
 void Window::paintLookMenu(const Gfx &g) {
-  static const char *names[3] = {"System", "Dark", "Light"};
-  static const char *tips[3] = {"Follows the colors of your REAPER theme.", "AAFugo's own dark look.",
-                                "A white interface."};
-  const double l = 18, r = l + 300, t = 56, rh = 44, b = t + 12 + 3 * rh;
+  static const char *const names[kThemeCount] = {"System", "Dark", "Light"};
+  static const char *const tips[kThemeCount] = {"Follows the colors of your REAPER theme.", "AAFugo's own dark look.",
+                                                "A white interface."};
+  const double l = 18, r = l + 300, t = 56, rh = 44, b = t + 12 + kThemeCount * rh;
   g.rfill(l, t + 3, r + 2, b + 5, 12, mixColor(kFace, RGB(0, 0, 0), darkTheme() ? 0.40 : 0.08));  // a soft shadow
   g.rbox(l, t, r, b, 12, kEdge, kFace);
   addHit(g, l, t, r, b, H_LOOK_BG, 0, "");
-  for (int i = 0; i < 3; i++) {
+  for (int i = 0; i < kThemeCount; i++) {
     double y = t + 6 + i * rh;
     bool cur = themeMode() == i;
     if (cur || hovered(H_LOOK_PICK, i)) g.rfill(l + 6, y, r - 6, y + rh, 10, cur ? kBlueSoft : kSoft);
@@ -689,53 +499,21 @@ void Window::close(bool ok) {
   EndDialog(hwnd, ok ? 1 : 0);
 }
 
-// A click on the update note: download and install (or install what is there, or try again). Without an installer
-// for this system it opens the release page.
-void Window::updateClick() {
-  std::string path;
-  int dl = updateDownloadState(nullptr, &path, nullptr);
-  if (updateAssetUrl().empty())
-    openWebPage(updUrl);
-  else if (dl == 2)
-    openInstaller(path);
-  else if (dl != 1) {
-    updateDownloadStart(true);
-    SetTimer(hwnd, kDlTimer, 300, NULL);
-  }
-}
-
-// Adds an item at the end of a popup menu, greyed out when not `enabled`.
-static void addMenuItem(HMENU m, int id, const char *text, bool enabled) {
-#ifdef _WIN32
-  AppendMenuW(m, MF_STRING | (enabled ? 0 : MF_GRAYED), id, uiWide(text).c_str());
-#else
-    // SWELL has no AppendMenu: the item is inserted at the end.
-    MENUITEMINFO mi;
-    memset(&mi, 0, sizeof(mi));
-    mi.cbSize = sizeof(mi);
-    mi.fMask = MIIM_TYPE | MIIM_ID | MIIM_STATE;
-    mi.fType = MFT_STRING;
-    mi.fState = enabled ? MFS_ENABLED : MFS_GRAYED;
-    mi.wID = (UINT)id;
-    mi.dwTypeData = (char *)text;
-    InsertMenuItem(m, GetMenuItemCount(m), TRUE, &mi);
-#endif
+// Follows a running download, so the footer shows its progress.
+void Window::watchDownload() {
+  if (updateDownload().state == DownloadState::kRunning) SetTimer(hwnd, kDownloadTimer, 300, NULL);
 }
 
 // A click on the log note: save the log as a file, send it to support, or show where it is. Saving or sending
 // takes the note away until the next error.
 void Window::logMenu(POINT screen) {
-  HMENU m = CreatePopupMenu();
-  addMenuItem(m, 1, "Save log\xe2\x80\xa6", true);
-  addMenuItem(m, 2, "Send to support\xe2\x80\xa6", true);
-#ifdef _WIN32
-  addMenuItem(m, 3, "Show log in Explorer", true);
-#else
-    addMenuItem(m, 3, "Show log in Finder", true);
-#endif
-  int cmd = TrackPopupMenu(m, TPM_NONOTIFY | TPM_RETURNCMD, screen.x, screen.y, 0, hwnd, NULL);
-  DestroyMenu(m);
-  if (cmd == 1) {
+  enum { kSave = 1, kSend, kShow };
+  HMENU menu = CreatePopupMenu();
+  addMenuItem(menu, kSave, "Save log\xe2\x80\xa6");
+  addMenuItem(menu, kSend, "Send to support\xe2\x80\xa6");
+  addMenuItem(menu, kShow, "Show log in " AAFUGO_FILE_BROWSER);
+  const int choice = chooseFromMenu(menu, screen, hwnd);
+  if (choice == kSave) {
     std::string dir;
     if (!pickFolder(hwnd, "AAFugo: choose where the log is saved", updateFolder(), &dir)) return;
     std::string copy = logSaveCopy(dir);
@@ -744,60 +522,52 @@ void Window::logMenu(POINT screen) {
       return;
     }
     revealInFileBrowser(copy);
-  } else if (cmd == 2) {
+  } else if (choice == kSend) {
     // A copy goes into the download folder and is shown next to the new mail, so it can be dragged in.
     std::string copy = logSaveCopy(updateFolder());
     if (copy.empty()) copy = logPath();
     revealInFileBrowser(copy);
     logOpenSupportMail(copy);
-  } else if (cmd == 3)
-    revealInFileBrowser(logPath());
-  if (cmd == 1 || cmd == 2) {
-    logAcknowledge();
-    logErrors = logSerious = 0;
+  } else {
+    if (choice == kShow) revealInFileBrowser(logPath());
+    return;
   }
+  logAcknowledge();
+  logErrors = logSerious = 0;
 }
 
 // A right-click on the update note: download and install, download only, the download folder and the release page.
 void Window::updateMenu(POINT screen) {
-  std::string path;
-  int dl = updateDownloadState(nullptr, &path, nullptr);
-  bool direct = !updateAssetUrl().empty();
-  HMENU m = CreatePopupMenu();
-  auto add = [&](int id, const char *text, bool enabled) { addMenuItem(m, id, text, enabled); };
-  if (dl == 2) {
-    add(3, "Install now", true);
-#ifdef _WIN32
-    add(4, "Show in Explorer", true);
-#else
-      add(4, "Show in Finder", true);
-#endif
+  enum { kInstall = 1, kDownloadOnly, kShow, kFolder, kNews };
+  const Download d = updateDownload();
+  const bool idle = d.state != DownloadState::kRunning, canLoad = idle && !release.installer.empty();
+  HMENU menu = CreatePopupMenu();
+  if (d.state == DownloadState::kDone) {
+    addMenuItem(menu, kInstall, "Install now");
+    addMenuItem(menu, kShow, "Show in " AAFUGO_FILE_BROWSER);
   } else {
-    add(1, "Download and install", direct && dl != 1);
-    add(2, "Download only (install later)", direct && dl != 1);
+    addMenuItem(menu, kInstall, "Download and install", canLoad);
+    addMenuItem(menu, kDownloadOnly, "Download only (install later)", canLoad);
   }
-  add(5, "Download to\xe2\x80\xa6", dl != 1);
-  add(6, "What's new (release page)", true);
-  int cmd = TrackPopupMenu(m, TPM_NONOTIFY | TPM_RETURNCMD, screen.x, screen.y, 0, hwnd, NULL);
-  DestroyMenu(m);
+  addMenuItem(menu, kFolder, "Download to\xe2\x80\xa6", idle);
+  addMenuItem(menu, kNews, "What's new (release page)");
+  const int choice = chooseFromMenu(menu, screen, hwnd);
   menuTick = GetTickCount();
-  if (cmd == 1 || cmd == 2) {
-    updateDownloadStart(cmd == 1);
-    SetTimer(hwnd, kDlTimer, 300, NULL);
-  } else if (cmd == 3)
-    openInstaller(path);
-  else if (cmd == 4)
-    revealInFileBrowser(path);
-  else if (cmd == 5) {
-    std::string p;
-    if (pickFolder(hwnd, "AAFugo: choose where updates are downloaded to", updateFolder(), &p))
-      setUpdateFolder(p, true);
-  } else if (cmd == 6)
-    openWebPage(updUrl);
+  if (choice == kInstall)
+    updateNext();
+  else if (choice == kDownloadOnly)
+    updateDownloadStart(false);
+  else if (choice == kShow)
+    revealInFileBrowser(d.path);
+  else if (choice == kFolder)
+    chooseUpdateFolder(hwnd);
+  else if (choice == kNews)
+    openReleasePage();
+  watchDownload();
 }
 
-// A click: the look menu and the update note are handled here, everything else by the window.
-void Window::click(int x, int y) {
+// A click: the look menu and the notes in the footer are handled here, everything else by the window.
+void Window::onLeftClick(int x, int y) {
   const Hit *h = hitAt(x, y);
 
   // An open look menu closes first, unless the click picks a look.
@@ -807,32 +577,51 @@ void Window::click(int x, int y) {
     return;
   }
   if (!h) return;
-  Hit copy = *h;  // the window may repaint (and refill the list) while it handles the click
-  if (copy.id == H_LOOK)
-    lookMenu = !lookMenu;
-  else if (copy.id == H_LOOK_PICK) {
-    static const char *keys[3] = {"system", "dark", "light"};
-    setThemeMode(copy.idx);
-    if (saveLook) saveLook(keys[themeMode()]);
-    lookMenu = false;
-    InvalidateRect(hwnd, NULL, TRUE);
-    onLookChanged();
-  } else if (copy.id == H_UPDATE)
-    updateClick();
-  else if (copy.id == H_LOG) {
-    POINT p = {copy.r.left, copy.r.top};
-    ClientToScreen(hwnd, &p);
-    logMenu(p);
-  } else if (copy.id != H_LOOK_BG)
-    onClick(copy);
+  const Hit hit = *h;  // the window may repaint (and refill the list) while it handles the click
+  switch (hit.id) {
+    case H_LOOK:
+      lookMenu = !lookMenu;
+      break;
+    case H_LOOK_PICK:
+      chooseTheme((ThemeMode)hit.idx);
+      lookMenu = false;
+      InvalidateRect(hwnd, NULL, TRUE);
+      onLookChanged();
+      break;
+    case H_LOOK_BG:
+      break;
+    case H_UPDATE:
+      updateNext();
+      watchDownload();
+      break;
+    case H_LOG: {
+      POINT p = {hit.r.left, hit.r.top};
+      ClientToScreen(hwnd, &p);
+      logMenu(p);
+      break;
+    }
+    default:
+      onClick(hit);
+  }
+  redraw();
+}
+
+// A right-click opens the menu of the update note.
+void Window::onRightClick(POINT p, bool onScreen) {
+  if (GetTickCount() - menuTick < 600) return;
+  if (onScreen) ScreenToClient(hwnd, &p);
+  const Hit *hit = hitAt(p.x, p.y);
+  if (!hit || hit->id != H_UPDATE) return;
+  ClientToScreen(hwnd, &p);
+  updateMenu(p);
   redraw();
 }
 
 // The mouse moved: remember what it is over (for the hover tints and the hint) and repaint when that changed.
-void Window::hover(int x, int y) {
+void Window::onHoverMove(int x, int y) {
   const Hit *h = hitAt(x, y);
-  int id = h ? h->id : H_NONE, idx = h ? h->idx : -1;
-  std::string t = h ? h->tip : "";
+  const int id = h ? h->id : H_NONE, idx = h ? h->idx : -1;
+  const std::string t = h ? h->tip : "";
   if (id == hoverId && idx == hoverIdx && t == tip) return;
   hoverId = id;
   hoverIdx = idx;
@@ -840,62 +629,95 @@ void Window::hover(int x, int y) {
   redraw();
 }
 
-// The window's message handler: setup, painting, the mouse, the keys and the timers.
-INT_PTR Window::handle(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
-  switch (msg) {
-    case WM_INITDIALOG: {
-      hwnd = h;
+// Esc closes the look menu first, then the window.
+void Window::onCancelKey() {
+  if (!lookMenu) return onEscape();
+  lookMenu = false;
+  redraw();
+}
+
+// The window exists: gives it its size and title and starts what runs in the background.
+void Window::onOpen() {
 #ifdef _WIN32
-      // Windows: size the window for the screen's DPI and center it over REAPER.
-      base = scale = windowDpi(hwnd) / 96.0;
-      RECT want = {0, 0, (LONG)std::lround(W * base), (LONG)std::lround(H * base)};
-      AdjustWindowRectEx(&want, (DWORD)GetWindowLongPtr(hwnd, GWL_STYLE), FALSE,
-                         (DWORD)GetWindowLongPtr(hwnd, GWL_EXSTYLE));
-      int w = want.right - want.left, ht = want.bottom - want.top;
-      RECT pr;
-      HWND par = GetParent(hwnd);
-      if (par && GetWindowRect(par, &pr))
-        SetWindowPos(hwnd, NULL, std::max((int)pr.left, (int)(pr.left + pr.right - w) / 2),
-                     std::max((int)pr.top, (int)(pr.top + pr.bottom - ht) / 2), w, ht, SWP_NOZORDER);
+  // Windows: size the window for the screen's DPI and center it over REAPER.
+  base = scale = windowDpi(hwnd) / 96.0;
+  RECT want = {0, 0, (LONG)std::lround(W * base), (LONG)std::lround(H * base)};
+  AdjustWindowRectEx(&want, (DWORD)GetWindowLongPtr(hwnd, GWL_STYLE), FALSE,
+                     (DWORD)GetWindowLongPtr(hwnd, GWL_EXSTYLE));
+  int w = want.right - want.left, h = want.bottom - want.top;
+  RECT pr;
+  HWND parent = GetParent(hwnd);
+  if (parent && GetWindowRect(parent, &pr))
+    SetWindowPos(hwnd, NULL, std::max((int)pr.left, (int)(pr.left + pr.right - w) / 2),
+                 std::max((int)pr.top, (int)(pr.top + pr.bottom - h) / 2), w, h, SWP_NOZORDER);
 #else
-        // Mac and Linux: the window opens at its layout size in points (880 x 664), the size the windows are drawn for.
-        // Why (2026-12-21, Bernd on 0.3.0: "buttons zu groß ... kompaktere Fenster"): on his Mac the window came up
-        // about a third larger than that, and everything in it, buttons too, was zoomed up with it. It can still be
-        // made bigger by hand; it then zooms as before.
-        SetWindowPos(hwnd, NULL, 0, 0, (int)W, (int)H, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    // Mac and Linux: the window opens at its layout size in points (880 x 664), the size the windows are drawn for.
+    // Why (2026-12-21, Bernd on 0.3.0: "buttons zu groß ... kompaktere Fenster"): on his Mac the window came up
+    // about a third larger than that, and everything in it, buttons too, was zoomed up with it. It can still be
+    // made bigger by hand; it then zooms as before.
+    SetWindowPos(hwnd, NULL, 0, 0, (int)W, (int)H, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
 #endif
-      uiSetText(hwnd, title.c_str());
-      onInit();
-      layoutZoom();
-      SetTimer(hwnd, kUpdTimer, 1000, NULL);  // is there a newer AAFugo?
-      logErrors = logErrorCount();            // errors in the log show in the footer,
-      logSerious = logSeriousCount();         // and blink only when one is serious
-      if (logSerious) SetTimer(hwnd, kBlinkTimer, 700, NULL);
+  uiSetText(hwnd, title.c_str());
+  onInit();
+  layoutZoom();
+  SetTimer(hwnd, kUpdateTimer, 1000, NULL);  // is there a newer AAFugo?
+  logErrors = logErrorCount();               // errors in the log show in the footer,
+  logSerious = logSeriousCount();            // and blink only when one is serious
+  if (logSerious) SetTimer(hwnd, kBlinkTimer, 700, NULL);
+}
+
+void Window::onTimer(int timer) {
+  if (timer == kUpdateTimer) {
+    // The check runs in the background; after 20 seconds without an answer the window stops asking.
+    const bool done = updateCheckDone();
+    if (done || ++updatePolls > 20) KillTimer(hwnd, kUpdateTimer);
+    if (!done) return;
+    release = newRelease();
+    if (release.version.empty()) return;
+    SetTimer(hwnd, kBlinkTimer, 700, NULL);
+  } else if (timer == kBlinkTimer) {
+    blinkOn = !blinkOn;
+  } else if (timer == kDownloadTimer && updateDownload().state != DownloadState::kRunning) {
+    // There, or failed: no more polling or blinking. A serious log note keeps blinking.
+    KillTimer(hwnd, kDownloadTimer);
+    if (!logSerious) KillTimer(hwnd, kBlinkTimer);
+    blinkOn = true;
+  }
+  redraw();
+}
+
+void Window::onPaint() {
+  PAINTSTRUCT ps;
+  HDC dc = BeginPaint(hwnd, &ps);
+#ifdef _WIN32
+  // Windows: paint into a bitmap first, so nothing flickers.
+  RECT cr;
+  GetClientRect(hwnd, &cr);
+  HDC mem = CreateCompatibleDC(dc);
+  HBITMAP bmp = CreateCompatibleBitmap(dc, cr.right, cr.bottom);
+  HGDIOBJ old = SelectObject(mem, bmp);
+  paint(mem);
+  BitBlt(dc, 0, 0, cr.right, cr.bottom, mem, 0, 0, SRCCOPY);
+  SelectObject(mem, old);
+  DeleteObject(bmp);
+  DeleteDC(mem);
+#else
+    paint(dc);
+#endif
+  EndPaint(hwnd, &ps);
+}
+
+// The window's message handler: hands each kind of message to its function.
+INT_PTR Window::handle(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+  const int x = (short)LOWORD(lp), y = (short)HIWORD(lp);  // where the mouse is, for the mouse messages
+  switch (msg) {
+    case WM_INITDIALOG:
+      hwnd = h;
+      onOpen();
       return 0;  // the focus is set by the window
-    }
 
     case WM_TIMER:
-      if (wp == kUpdTimer) {
-        std::string tag, url;
-        int u = updateCheckState(&tag, &url);
-        if (u == 1) {
-          updTag = tag;
-          updUrl = url;
-          SetTimer(hwnd, kBlinkTimer, 700, NULL);
-          redraw();
-        }
-        if (u != 0 || ++updPolls > 20) KillTimer(hwnd, kUpdTimer);
-      } else if (wp == kBlinkTimer) {
-        blinkOn = !blinkOn;
-        redraw();
-      } else if (wp == kDlTimer) {
-        if (updateDownloadState(nullptr, nullptr, nullptr) != 1) {  // there, or failed: no more polling or blinking
-          KillTimer(hwnd, kDlTimer);
-          if (!logSerious) KillTimer(hwnd, kBlinkTimer);  // a serious log note keeps blinking
-          blinkOn = true;
-        }
-        redraw();
-      }
+      onTimer((int)wp);
       return 0;
 
     case WM_ERASEBKGND:
@@ -913,38 +735,20 @@ INT_PTR Window::handle(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
       return 0;
     }
 
-    case WM_PAINT: {
-      PAINTSTRUCT ps;
-      HDC dc = BeginPaint(hwnd, &ps);
-#ifdef _WIN32
-      // Windows: paint into a bitmap first, so nothing flickers.
-      RECT cr;
-      GetClientRect(hwnd, &cr);
-      HDC mem = CreateCompatibleDC(dc);
-      HBITMAP bmp = CreateCompatibleBitmap(dc, cr.right, cr.bottom);
-      HGDIOBJ old = SelectObject(mem, bmp);
-      paint(mem);
-      BitBlt(dc, 0, 0, cr.right, cr.bottom, mem, 0, 0, SRCCOPY);
-      SelectObject(mem, old);
-      DeleteObject(bmp);
-      DeleteDC(mem);
-#else
-        paint(dc);
-#endif
-      EndPaint(hwnd, &ps);
+    case WM_PAINT:
+      onPaint();
       return 0;
-    }
 
     case WM_MOUSEMOVE:
-      hover((short)LOWORD(lp), (short)HIWORD(lp));
+      onHoverMove(x, y);
       return 0;
 
     case WM_LBUTTONDOWN:
-      click((short)LOWORD(lp), (short)HIWORD(lp));
+      onLeftClick(x, y);
       return 0;
 
     case WM_MOUSEWHEEL: {
-      POINT p = {(short)LOWORD(lp), (short)HIWORD(lp)};
+      POINT p = {x, y};
       ScreenToClient(hwnd, &p);
       onWheel((short)HIWORD(wp), p.x, p.y);
       redraw();
@@ -952,33 +756,17 @@ INT_PTR Window::handle(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     }
 
     case WM_RBUTTONUP:
-    case WM_CONTEXTMENU: {
-      // A right-click on the update note opens its menu.
-      if (GetTickCount() - menuTick < 600) return 0;
-      POINT p = {(short)LOWORD(lp), (short)HIWORD(lp)};
-      if (msg == WM_CONTEXTMENU) {
-        if (p.x == -1 && p.y == -1) return 0;
-        ScreenToClient(hwnd, &p);
-      }
-      const Hit *hit = hitAt(p.x, p.y);
-      if (hit && hit->id == H_UPDATE && !updTag.empty()) {
-        ClientToScreen(hwnd, &p);
-        updateMenu(p);
-        redraw();
-      }
+      onRightClick({x, y}, false);
       return 0;
-    }
+
+    case WM_CONTEXTMENU:  // its place is on the screen, or -1, -1 when the key was used
+      if (x != -1 || y != -1) onRightClick({x, y}, true);
+      return 0;
 
     case WM_COMMAND:
       if (onCommand(LOWORD(wp), HIWORD(wp))) return 0;
       if (LOWORD(wp) == IDOK) onReturn();
-      if (LOWORD(wp) == IDCANCEL) {  // Esc closes the look menu first, then the window
-        if (lookMenu) {
-          lookMenu = false;
-          redraw();
-        } else
-          onEscape();
-      }
+      if (LOWORD(wp) == IDCANCEL) onCancelKey();
       return 0;
 
 #ifdef _WIN32
@@ -997,9 +785,9 @@ INT_PTR Window::handle(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
       return 0;
 
     case WM_DESTROY:
-      KillTimer(hwnd, kUpdTimer);
+      KillTimer(hwnd, kUpdateTimer);
       KillTimer(hwnd, kBlinkTimer);
-      KillTimer(hwnd, kDlTimer);
+      KillTimer(hwnd, kDownloadTimer);
       return 0;
   }
   return 0;
@@ -1030,9 +818,9 @@ bool Window::run(HWND parent) {
   dt.t.cx = (short)(W / 2);
   dt.t.cy = (short)(H / 2);
   wcscpy(dt.title, L"AAFugo");
-  DialogBoxIndirectParamW(g_uiModule, &dt.t, parent, (DLGPROC)windowProc, (LPARAM)this);
+  DialogBoxIndirectParamW(g_module, &dt.t, parent, (DLGPROC)windowProc, (LPARAM)this);
 #else
-    DialogBoxParam(g_uiModule, MAKEINTRESOURCE(IDD_AAFUGO_WINDOW), parent, windowProc, (LPARAM)this);
+    DialogBoxParam(g_module, MAKEINTRESOURCE(IDD_AAFUGO_WINDOW), parent, windowProc, (LPARAM)this);
 #endif
   return accepted;
 }
@@ -1044,7 +832,7 @@ void Window::paintTest(HDC dc, const std::string &state, void (*clear)()) {
   onInit();
   layoutZoom();
   if (state.find("menu") != std::string::npos) lookMenu = true;
-  if (state.find("update") != std::string::npos) updTag = "v0.3.1";
+  if (state.find("update") != std::string::npos) release.version = "0.3.1", release.installer = newRelease().installer;
   if (state.find("log") != std::string::npos) logErrors = 2;
   if (state.find("serious") != std::string::npos) logSerious = 1;
   paint(dc);  // once to know where everything is

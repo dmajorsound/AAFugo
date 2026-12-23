@@ -5,61 +5,16 @@
 // window of AAFugo uses to draw and set text.
 
 #pragma once
-#ifdef _WIN32
-#include <windows.h>
-#else
-#include "swell.h"
-#endif
-#undef min
-#undef max
-
+#include "platform.h"
 #include <string>
 
 namespace aafugo {
 
-// Text in AAFugo is UTF-8. Windows needs it as UTF-16 (the plain DrawText / SetWindowText take the ANSI code page and
-// turn "–", "·", "▾" into garbage); macOS / Linux (SWELL) take UTF-8 directly.
-#ifdef _WIN32
-// Converts UTF-8 to UTF-16 for the Windows API.
-inline std::wstring uiWide(const char *s) {
-  int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, NULL, 0);
-  std::wstring w(n > 0 ? (size_t)n : 1, L'\0');
-  if (n > 0) MultiByteToWideChar(CP_UTF8, 0, s, -1, &w[0], n);
-  if (!w.empty() && w.back() == L'\0') w.pop_back();
-  return w;
-}
-
-// Draws UTF-8 text with DrawText's formatting flags.
-inline int uiDrawText(HDC dc, const char *s, RECT *rc, UINT fmt) {
-  std::wstring w = uiWide(s);
-  return DrawTextW(dc, w.c_str(), (int)w.size(), rc, fmt);
-}
-
-// Sets and reads the text of a window or edit field as UTF-8.
-inline void uiSetText(HWND h, const char *s) {
-  SetWindowTextW(h, uiWide(s).c_str());
-}
-inline std::string uiGetText(HWND h) {
-  wchar_t buf[1024] = {0};
-  GetWindowTextW(h, buf, 1024);
-  char out[4096] = {0};
-  WideCharToMultiByte(CP_UTF8, 0, buf, -1, out, sizeof(out), NULL, NULL);
-  return out;
-}
-#else
-// SWELL takes UTF-8 directly: the same helpers are thin wrappers.
-inline int uiDrawText(HDC dc, const char *s, RECT *rc, UINT fmt) {
-  return DrawText(dc, s, -1, rc, fmt);
-}
-inline void uiSetText(HWND h, const char *s) {
-  SetWindowText(h, s);
-}
-inline std::string uiGetText(HWND h) {
-  char buf[4096] = {0};
-  GetWindowText(h, buf, sizeof(buf));
-  return buf;
-}
-#endif
+// Draws UTF-8 text with DrawText's formatting flags, and sets and reads the text of a window or edit field as UTF-8.
+// (Windows needs it as UTF-16, see wide() in text.h; SWELL takes UTF-8 directly.)
+int uiDrawText(HDC dc, const char *s, RECT *rc, UINT fmt);
+void uiSetText(HWND h, const char *s);
+std::string uiGetText(HWND h);
 
 // The colors every AAFugo window draws with:
 //   face      the window's background
@@ -78,11 +33,20 @@ struct Theme {
 // (GetThemeColor) or -1. Missing keys fall back to AAFugo's own dark look.
 void setThemeFromReaper(int (*get)(const char *key));
 
-// Sets the look chosen with a click on the AAFugo mark: 0 System (REAPER's theme colors), 1 Dark, 2 Light.
-void setThemeMode(int mode);
+// The looks, chosen with a click on the AAFugo mark: REAPER's theme colors, AAFugo's dark look, or its light one.
+enum ThemeMode { kThemeSystem = 0, kThemeDark = 1, kThemeLight = 2 };
+const int kThemeCount = 3;
 
-// Returns the look chosen with a click on the AAFugo mark.
-int themeMode();
+// Sets the look, and returns it. The name ("system", "dark" or "light", anything else means System) is what
+// REAPER's settings keep.
+void setThemeMode(ThemeMode mode);
+void setThemeMode(const std::string &name);
+ThemeMode themeMode();
+
+// The user picked a look in the menu under the AAFugo mark: sets it and keeps it for next time, through the function
+// the extension hands in once.
+void chooseTheme(ThemeMode mode);
+void setThemeSaver(void (*save)(const char *name));
 
 // True when the background is dark (text and tints follow it).
 bool darkTheme();

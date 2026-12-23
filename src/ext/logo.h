@@ -4,11 +4,7 @@
 // The dmajorsound signature for the footer of every window.
 
 #pragma once
-#ifdef _WIN32
-#include <windows.h>
-#else
-#include "swell.h"
-#endif
+#include "platform.h"
 
 namespace aafugo {
 

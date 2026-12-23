@@ -10,19 +10,9 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
-#include <vector>
 
+#include "system.h"
 #include "update.h"
-
-#ifdef _WIN32
-#include <windows.h>
-#include <shellapi.h>
-#else
-#include <spawn.h>
-#include <sys/wait.h>
-#include <thread>
-extern char **environ;
-#endif
 
 namespace fs = std::filesystem;
 
@@ -95,30 +85,6 @@ std::string urlEncode(const std::string &s) {
   return o;
 }
 
-// Hands a mailto: link to the system, which opens the user's mail program (no shell in between).
-void openMailLink(const std::string &url) {
-#ifdef _WIN32
-  int n = MultiByteToWideChar(CP_UTF8, 0, url.c_str(), -1, NULL, 0);
-  std::vector<wchar_t> w((size_t)n);
-  MultiByteToWideChar(CP_UTF8, 0, url.c_str(), -1, w.data(), n);
-  ShellExecuteW(NULL, L"open", w.data(), NULL, NULL, SW_SHOWNORMAL);
-#else
-#ifdef __APPLE__
-  const char *tool = "/usr/bin/open";
-#else
-  const char *tool = "xdg-open";
-#endif
-  pid_t pid;
-  char *argv[] = {(char *)tool, (char *)url.c_str(), NULL};
-  if (posix_spawnp(&pid, tool, NULL, NULL, argv, environ) == 0) {
-    std::thread([pid]() {
-      int st;
-      waitpid(pid, &st, 0);
-    }).detach();
-  }
-#endif
-}
-
 }  // namespace
 
 // Starts the log (see log.h).
@@ -185,7 +151,7 @@ void logOpenSupportMail(const std::string &attachPath) {
       "Hello dmajorsound,\n\nAAFugo ran into a problem. What I did:\n\n\n"
       "Please attach the log file before sending. It is open in a window next to this mail:\n" +
       attachPath + "\n";
-  openMailLink(std::string("mailto:") + kSupport + "?subject=" + urlEncode(subject) + "&body=" + urlEncode(body));
+  openWithSystem(std::string("mailto:") + kSupport + "?subject=" + urlEncode(subject) + "&body=" + urlEncode(body));
 }
 
 }  // namespace aafugo

@@ -12,28 +12,13 @@
 #pragma once
 
 #include <cstdint>
-#include <functional>
 #include <string>
 #include <vector>
 
-// swell.h (and windows.h) would otherwise define min and max as macros, which breaks the
-// standard library's own min and max.
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#ifdef _WIN32
-#include <windows.h>
-#else
-#include "swell.h"
-#endif
+#include "targets.h"
+#include "theme.h"
 
 namespace aafugo {
-
-// What the export is for. The numbers are kept in REAPER's settings, so they must not change.
-// kTargetNuendo is the general AAF ("Others": Nuendo, Cubase, Logic and more). DaVinci Resolve gets an AAF of its own,
-// with the track level written into the clips, because Fairlight ignores track levels in an AAF.
-enum ExportTarget { kTargetProTools = 0, kTargetNuendo = 1, kTargetDawProject = 2, kTargetResolve = 3 };
-const int kTargetCount = 4;
 
 // One line of the track list.
 struct ExportTrack {
@@ -56,7 +41,7 @@ struct ExportChoice {
   std::string names[kTargetCount];  // the file name for each target (the last one used, else the default)
 
   // The choices: filled in with the defaults (or the last choices), changed by the user.
-  int target = kTargetProTools;
+  ExportTarget target = kTargetProTools;
   std::vector<ExportTrack> tracks;
   std::string folder;  // the export folder
   std::string name;    // the file name without extension (set from names[target] when the window closes)
@@ -66,9 +51,6 @@ struct ExportChoice {
   bool guide = true;
   bool foldFolders = false;  // AAF: folder levels are added into the tracks below them
 
-  // Called when the user picks another look with a click on the AAFugo mark ("system", "dark" or "light").
-  std::function<void(const char *look)> saveLook;
-
   // The derived facts of the chosen target.
   bool isAaf() const { return target != kTargetDawProject; }
   const char *extension() const { return isAaf() ? ".aaf" : ".dawproject"; }
@@ -77,10 +59,6 @@ struct ExportChoice {
 // Shows the export window over `parent` and waits until it is closed. Returns true when the user clicks Export; the
 // choices in `c` are then checked (a folder, a valid file name and at least one track are set).
 bool runExportDialog(HWND parent, ExportChoice &c);
-
-// Stores the extension's module handle, which Windows needs to create the window; called once when the extension
-// loads.
-void exportDialogSetInstance(HINSTANCE module);
 
 #ifdef AAFUGO_DIALOG_TEST
 // Test builds only (tests/render_export_window.cpp): paints the window into any HDC (at its design size), for
