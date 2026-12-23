@@ -6,10 +6,19 @@
 #include "wav.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <ctime>
 
 namespace aafugo {
+
+namespace {
+
+// The format numbers in the "fmt " chunk of a WAV file.
+constexpr unsigned kFormatFloat = 3;
+constexpr unsigned kFormatExtensible = 0xFFFE;  // the real number stands further back in the chunk
+
+}  // namespace
 
 // ------------------------------------------------------------------ the header
 
@@ -30,8 +39,12 @@ bool readWavInfo(const std::string &path, WavInfo *w) {
     const uint64_t size = get32(chunk + 4);
     pos += 8;
     if (!std::memcmp(chunk, "fmt ", 4) && size >= 16) {
-      char d[16];
-      if (fread(d, 1, 16, f.get()) != 16) break;
+      char d[26];
+      const size_t want = std::min<size_t>(size, sizeof d);
+      if (fread(d, 1, want, f.get()) != want) break;
+      unsigned format = get16(d);
+      if (format == kFormatExtensible && want == sizeof d) format = get16(d + 24);
+      w->isFloat = format == kFormatFloat;
       w->channels = (int)get16(d + 2);
       w->sampleRate = (int)get32(d + 4);
       w->bits = (int)get16(d + 14);
@@ -87,6 +100,28 @@ void downmix(const char *in, int channels, size_t frames, char *out) {
   }
 }
 
+// One 32-bit float sample. A broken one (not a number) counts as silence.
+float loadFloat(const char *at) {
+  float v;
+  std::memcpy(&v, at, sizeof v);
+  return std::isnan(v) ? 0.0f : v;
+}
+
+// Takes one channel, or the average of all, out of a block of interleaved float audio and makes 24-bit PCM of it.
+// 24-bit audio that was once saved as float comes back bit for bit.
+void floatToPcm24(const char *in, int channel, int channels, size_t frames, double gain, char *out) {
+  constexpr double kFullScale = 8388608.0;  // 2^23
+  const bool all = channel == ChannelReader::kDownmix;
+  const int first = all ? 0 : channel, last = all ? channels : channel + 1;
+  const double factor = gain * kFullScale / (last - first);
+  for (size_t i = 0; i < frames; i++, in += channels * sizeof(float)) {
+    double sum = 0;
+    for (int c = first; c < last; c++) sum += loadFloat(in + c * sizeof(float));
+    const double v = std::max(-kFullScale, std::min(kFullScale - 1, sum * factor));
+    storeSample<3>(out + i * 3, std::lrint(v));
+  }
+}
+
 // Takes one channel, or the downmix, out of a block of interleaved audio.
 template <int kBytes>
 void toMono(const char *in, int channel, int channels, size_t frames, char *out) {
@@ -98,23 +133,43 @@ void toMono(const char *in, int channel, int channels, size_t frames, char *out)
 
 }  // namespace
 
-ChannelReader::ChannelReader(const std::string &path, const WavInfo &w, int channel)
-    : file_(openFile(path, "rb")), wav_(w), channel_(channel), framesLeft_(w.frames()) {
+double floatPeak(const std::string &path, const WavInfo &w) {
+  FilePtr f = openFile(path, "rb");
+  if (!f) return 0;
+  seekTo(f.get(), w.dataPos);
+  std::vector<char> block(ChannelReader::kBlockFrames * (size_t)w.frameBytes());
+  float peak = 0;
+  uint64_t left = w.frames();
+  while (left > 0) {
+    const size_t want = (size_t)std::min<uint64_t>(left, ChannelReader::kBlockFrames);
+    const size_t got = fread(block.data(), (size_t)w.frameBytes(), want, f.get());
+    for (size_t i = 0; i < got * (size_t)w.channels; i++)
+      peak = std::max(peak, std::fabs(loadFloat(&block[i * sizeof(float)])));
+    left = got < want ? 0 : left - got;
+  }
+  return peak;
+}
+
+ChannelReader::ChannelReader(const std::string &path, const WavInfo &w, int channel, double floatGain)
+    : file_(openFile(path, "rb")), wav_(w), channel_(channel), floatGain_(floatGain), framesLeft_(w.frames()) {
   if (!file_) return;
   seekTo(file_.get(), w.dataPos);
   in_.resize(kBlockFrames * (size_t)w.frameBytes());
-  if (w.channels > 1) out_.resize(kBlockFrames * (size_t)(w.bits / 8));
+  if (w.channels > 1 || w.isFloat) out_.resize(kBlockFrames * (size_t)(w.monoBits() / 8));
 }
 
 size_t ChannelReader::next(const char **data) {
   const size_t want = (size_t)std::min<uint64_t>(framesLeft_, kBlockFrames);
   const size_t got = want ? fread(in_.data(), (size_t)wav_.frameBytes(), want, file_.get()) : 0;
   framesLeft_ = got < want ? 0 : framesLeft_ - got;
-  const int sampleBytes = wav_.bits / 8;
+  const int sampleBytes = wav_.monoBits() / 8;
 
-  // The only channel of a mono file goes out as it is, also as a "downmix".
+  // The only channel of a mono PCM file goes out as it is, also as a "downmix".
   *data = in_.data();
-  if (wav_.channels > 1) {
+  if (wav_.isFloat) {
+    floatToPcm24(in_.data(), channel_, wav_.channels, got, floatGain_, out_.data());
+    *data = out_.data();
+  } else if (wav_.channels > 1) {
     switch (sampleBytes) {
       case 1:
         toMono<1>(in_.data(), channel_, wav_.channels, got, out_.data());

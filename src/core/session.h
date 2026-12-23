@@ -21,6 +21,7 @@ struct Source {
   bool exists = false;
   int sampleRate = 0;
   int channels = 0;
+  bool isFloat = false;  // 32-bit float audio
   long long frames = 0;
   unsigned long long timeRef = 0;  // BWF time reference, samples since midnight
   double duration() const { return (frames && sampleRate) ? double(frames) / sampleRate : 0.0; }

@@ -60,6 +60,7 @@ class PreFlight {
     checkPans();
     checkFolders();
     checkChannelModes();
+    checkFloatAudio();
     checkSampleRates();
     return std::move(findings_);
   }
@@ -83,6 +84,7 @@ class PreFlight {
   void checkPans();
   void checkFolders();
   void checkChannelModes();
+  void checkFloatAudio();
   void checkSampleRates();
 
   static constexpr size_t kPlaces = 3;  // how many places a detail line names
@@ -242,6 +244,19 @@ void PreFlight::checkChannelModes() {
   if (n)
     add("note", count(n, "item", " with a channel mode (mono, left, right, reverse)"),
         "AAF follows them; DAWproject exports the full file for now");
+}
+
+// Float files become 24-bit in an AAF (see ChannelReader in wav.h).
+// Why a note (2026-12-23, together with the float fix): peaks over 0 dBFS come back as clip gain that is not in the
+// REAPER session, so the user should know where it comes from.
+void PreFlight::checkFloatAudio() {
+  std::set<std::string> files;
+  for (auto &t : s_.tracks)
+    for (auto &c : t.clips)
+      if (c.plays() && c.source->isFloat) files.insert(c.source->path);
+  if (!files.empty())
+    add("note", count(files.size(), "file", " with 32-bit float audio"),
+        "An AAF gets them as 24-bit; peaks over 0 dBFS are kept with clip gain");
 }
 
 // Last check: every media file must share the project sample rate. If it does,

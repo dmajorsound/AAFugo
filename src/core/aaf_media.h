@@ -34,12 +34,17 @@ class Media {
   // the clip then becomes a gap.
   const Bytes &masterMob(const Source &source, int channel);
 
+  // The gain a clip of this file needs to sound as loud as the file: more than 1 only for float audio with peaks over
+  // 0 dBFS, which goes into the AAF turned down.
+  double clipGain(const Source &source) { return open(source).clipGain; }
+
  private:
   // A source file with what is known about it.
   struct File {
     const Source *source;
     WavInfo wav;
     bool usable = false;
+    double clipGain = 1.0;  // see Media::clipGain
     Bytes tapeMob;
     std::map<int, Bytes> masterMobs;  // by channel
   };
