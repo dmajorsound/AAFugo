@@ -17,27 +17,13 @@
 #include <algorithm>
 #include <ctime>
 
+#include "../core/text.h"
 #include "ui_kit.h"
-
-#undef min
-#undef max
 
 namespace aafugo {
 namespace {
 
 using namespace ui;
-
-// Short names for the current look's colors.
-#define kPanel (theme().panel)
-#define kSoft (theme().soft)
-#define kLine (theme().line)
-#define kEdge (theme().edge)
-#define kInk (theme().ink)
-#define kMute (theme().mute)
-#define kBlue (theme().blue)
-#define kRed (theme().red)
-#define kAmber (theme().amber)
-#define kGreen (theme().green)
 
 // The board's own colors, the same in every look.
 const COLORREF kBoard = RGB(0x16, 0x17, 0x1A), kBoardEdge = RGB(0x2C, 0x2E, 0x34), kBoardRow = RGB(0x22, 0x25, 0x2B),
@@ -46,12 +32,10 @@ const COLORREF kBoard = RGB(0x16, 0x17, 0x1A), kBoardEdge = RGB(0x2C, 0x2E, 0x34
                kBoardBlue = RGB(0x6F, 0xAE, 0xEC), kBoardGreen = RGB(0x6F, 0xD0, 0x8C);
 
 // Every position below is in layout pixels of the 880 x 664 design.
-const double kL = 24, kR = 856;
 const double kBoardT = 118, kBoardB = 338;  // the departures board
 const double kRowT = 186, kRowH = 37;       // its flights (four rows)
 const double kInfoT = 356, kInfoB = 566;    // the facts and the announcements under it
 const double kNotesL = 460, kNoteH = 29;    // the announcements on the right
-const double kActT = 590, kActB = 618;      // the row with Cancel and Check in
 const int kNotesShown = 6;                  // announcements the box shows at once (the wheel scrolls)
 
 // The board's columns.
@@ -63,27 +47,6 @@ enum HitId {
   H_NOTE,        // idx: the announcement (only for its hint)
   H_CANCEL,      //
   H_CHECKIN,     //
-};
-
-// One flight on the board: the target, its flight number, where it goes and as what.
-// The names on the board: "OTHERS" is Bernd's wording for the general AAF (2026-12-14, commit 60e928e; it was
-// "NUENDO / CUBASE" and then "UNIVERSAL"), and DaVinci Resolve got a flight of its own the same day (commit 221c715,
-// PR #8), because its AAF carries the track level on the clips.
-struct Flight {
-  int target;
-  const char *number, *dest, *format, *tip;
-};
-const Flight kFlights[kTargetCount] = {
-    {kTargetProTools, "AFG 031", "PRO TOOLS", "AAF",
-     "An AAF for Pro Tools: clip gain, fades, crossfades, volume and pan. Track names up to 31 characters."},
-    {kTargetResolve, "AFG 022", "DAVINCI RESOLVE", "AAF",
-     "An AAF for DaVinci Resolve (Fairlight): track volume and its automation ride on the clips, because Fairlight "
-     "ignores track levels. Pan is set by hand there."},
-    {kTargetNuendo, "AFG 048", "OTHERS", "AAF",
-     "The general AAF for others (Nuendo/Cubase, Audition, Logic etc.): clip gain, fades, crossfades, volume and pan. "
-     "Stereo travels as .L / .R."},
-    {kTargetDawProject, "AFG 014", "NUENDO / CUBASE", "DAWPROJECT",
-     "A DAWproject for Nuendo and Cubase 14 or later (also Studio One and Bitwig): tracks, plug-ins, automation."},
 };
 
 // The local time as "08:42": every flight on this board leaves now.
@@ -108,7 +71,10 @@ class TerminalWindow : public Window {
  public:
   explicit TerminalWindow(TerminalInfo &info) : t(info) {
     title = "AAFugo \xe2\x80\x93 Terminal";
-    saveLook = t.saveLook;
+
+    // The announcements: problems first, then warnings, notes and what is fine.
+    std::stable_sort(t.notes.begin(), t.notes.end(),
+                     [](const TerminalNote &a, const TerminalNote &b) { return rank(a.level) < rank(b.level); });
   }
 
  private:
@@ -143,13 +109,12 @@ class TerminalWindow : public Window {
     g.rbox(kL, kBoardT, kR, kBoardB, 12, kBoardEdge, kBoard);
 
     // The title: a paper plane, DEPARTURES, and the clock.
-    auto P = [&](double px, double py) { return std::make_pair(cTime + px * 0.9, kBoardT + 8 + py * 0.9); };
-    g.poly({P(22, 3), P(2, 11), P(9, 13.5)}, kBoardText);
-    g.poly({P(22, 3), P(9, 13.5), P(12, 21)}, kBoardMute);
+    const std::string now = clockText();
+    paperPlane(g, cTime, kBoardT + 8, 0.9, kBoardText, kBoardMute);
     g.text(fFlap, kBoardText, "DEPARTURES", cTime + 32, kBoardT, cTime + 260, kBoardT + 38, DT_LEFT);
     g.text(fMonoSmall, kBoardMute, "AAFUGO TERMINAL \xc2\xb7 GATE = START TC", cGate - 140, kBoardT, kR - 90,
            kBoardT + 38, DT_RIGHT);
-    g.text(fFlap, kBoardBlue, clockText(), kR - 80, kBoardT, kR - 20, kBoardT + 38, DT_RIGHT);
+    g.text(fFlap, kBoardBlue, now, kR - 80, kBoardT, kR - 20, kBoardT + 38, DT_RIGHT);
     g.fill(kL + 1, kBoardT + 38, kR - 1, kBoardT + 39, kBoardEdge);
 
     // The column names.
@@ -159,9 +124,8 @@ class TerminalWindow : public Window {
     for (auto &c : cols) g.text(fCaps, kBoardMute, c.second, c.first, ht, c.first + 120, hb, DT_LEFT);
 
     // The flights. The one picked is boarding.
-    std::string now = clockText();
     for (int i = 0; i < kTargetCount; i++) {
-      const Flight &f = kFlights[i];
+      const Destination &f = kDestinations[i];
       double tp = kRowT + i * kRowH, bt = tp + kRowH - 2, mid = (tp + bt) / 2;
       bool on = t.target == f.target;
       if (on) {
@@ -170,8 +134,8 @@ class TerminalWindow : public Window {
       } else if (hovered(H_FLIGHT, f.target))
         g.rfill(kL + 8, tp, kR - 8, bt, 8, kBoardHover);
       g.text(fFlap, kBoardBlue, now, cTime, tp, cFlight - 8, bt, DT_LEFT);
-      g.text(fMonoBold, kBoardText, f.number, cFlight, tp, cDest - 8, bt, DT_LEFT);
-      flaps(g, f.dest, cDest, mid);
+      g.text(fMonoBold, kBoardText, f.flight, cFlight, tp, cDest - 8, bt, DT_LEFT);
+      flaps(g, f.board, cDest, mid);
       g.text(fMonoBold, kBoardText, f.format, cFormat, tp, cGate - 8, bt, DT_LEFT);
       g.text(fMonoBold, kBoardBlue, t.gate, cGate, tp, cStatus - 8, bt, DT_LEFT);
       if (on) {
@@ -181,16 +145,6 @@ class TerminalWindow : public Window {
         g.text(fMonoBold, kBoardMute, "OPEN", cStatus + 14, tp, kR - 16, bt, DT_LEFT);
       addHit(g, kL + 8, tp, kR - 8, bt, H_FLIGHT, f.target, f.tip);
     }
-  }
-
-  // One fact: its name in small capitals and its value in mono under it. A value too long for its column is
-  // shortened in the middle, and the mouse over it shows it whole.
-  void fact(const Gfx &g, const char *name, const std::string &value, double x, double y, double r) {
-    g.text(fCaps, kMute, name, x, y, r, y + 14, DT_LEFT);
-    std::string v = value.empty() ? "\xe2\x80\x93" : value;
-    std::string shown = fitText(g, fMono, v, r - x, true);
-    g.text(fMono, kInk, shown, x, y + 16, r + 4, y + 34, DT_LEFT);
-    if (shown != v) addHit(g, x, y + 14, r, y + 34, H_NONE, 0, v);
   }
 
   // Draws the session's facts on the left, the way a boarding pass names them.
@@ -217,21 +171,17 @@ class TerminalWindow : public Window {
     const char *names[3] = {"problem", "warning", "note"};
     for (int k = 0; k < 3; k++)
       if (count[k])
-        tally += (tally.empty() ? "" : " \xc2\xb7 ") + fmt("%d %s%s", count[k], names[k], count[k] == 1 ? "" : "s");
+        tally += (tally.empty() ? "" : " \xc2\xb7 ") + fmt("%d %s%s", count[k], names[k], plural((size_t)count[k]));
     if (tally.empty()) tally = "All clear";
     g.text(fSmall, kMute, tally, kNotesL + 140, kInfoT, kR, kInfoT + 18, DT_RIGHT);
 
-    // The box with the notes: problems first, then warnings, notes and what is fine.
+    // The box with the notes.
     const double bt = kInfoT + 28;
     g.rbox(kNotesL, bt, kR, kInfoB, 10, kEdge, kPanel);
-    std::vector<const TerminalNote *> order;
-    for (auto &n : t.notes) order.push_back(&n);
-    std::stable_sort(order.begin(), order.end(),
-                     [](const TerminalNote *a, const TerminalNote *b) { return rank(a->level) < rank(b->level); });
-    int n = (int)order.size();
+    const int n = (int)t.notes.size();
     notesScroll = std::max(0, std::min(notesScroll, n - kNotesShown));
     for (int i = 0; i < kNotesShown && notesScroll + i < n; i++) {
-      const TerminalNote &note = *order[(size_t)(notesScroll + i)];
+      const TerminalNote &note = t.notes[(size_t)(notesScroll + i)];
       double y = bt + 6 + i * kNoteH;
       if (i > 0) g.fill(kNotesL + 12, y, kR - 12, y + 1, kLine);
       g.disc(kNotesL + 18, y + kNoteH / 2, 4, levelColor(note.level));
@@ -247,36 +197,22 @@ class TerminalWindow : public Window {
     }
 
     // More notes than fit scroll with the mouse wheel; a thin thumb shows where.
-    if (n > kNotesShown) {
-      double track = kInfoB - bt - 12, th = std::max(24.0, track * kNotesShown / n);
-      double ty = bt + 6 + (track - th) * notesScroll / std::max(1, n - kNotesShown);
-      g.rfill(kR - 9, ty, kR - 5, ty + th, 2, mixColor(kPanel, kInk, 0.25));
-    }
-    if (order.empty()) g.text(fSmall, kMute, "Nothing to announce.", kNotesL + 16, bt, kR - 14, bt + 40, DT_LEFT);
+    scrollThumb(g, kR, bt, kInfoB, notesScroll, kNotesShown, n);
+    if (t.notes.empty()) g.text(fSmall, kMute, "Nothing to announce.", kNotesL + 16, bt, kR - 14, bt + 40, DT_LEFT);
   }
 
   // Draws the row with the hint, Cancel and Check in.
   void paintActions(const Gfx &g) {
     g.fill(0, kActT - 14, W, kActT - 13, kLine);
-    const double pw = std::max(104.0, g.width(fBold, "Check in") + 36);
-    button(g, kR - pw, kActT, kR, kActB, "Check in", H_CHECKIN,
-           "Goes on to the export window: tracks, audio, guide mix and where the export goes (Return).", true);
-    double cw = g.width(fBody, "Cancel") + 30;
-    button(g, kR - pw - 10 - cw, kActT, kR - pw - 10, kActB, "Cancel", H_CANCEL, "Closes the terminal (Esc).", false);
-    double hr = kR - pw - 26 - cw;
-    bool hint = !tip.empty();
-    std::string dest = t.target == kTargetProTools  ? "Pro Tools (AAF)"
-                       : t.target == kTargetResolve ? "DaVinci Resolve (AAF)"
-                       : t.target == kTargetNuendo  ? "Others: Nuendo/Cubase, Audition, Logic etc. (AAF)"
-                                                    : "Nuendo / Cubase (DAWproject)";
-    std::vector<std::string> lines =
-        fitLines(g, fSmall, hint ? tip : "Boarding for " + dest + ". Check in to choose the tracks and the options.",
-                 hr - kL, 2);
-    double y = (kActT + kActB) / 2 - lines.size() * 8.5;
-    for (auto &ln : lines) {
-      g.text(fSmall, hint ? kInk : kMute, ln, kL, y, hr, y + 17, DT_LEFT);
-      y += 17;
-    }
+    const double r = actionButtons(
+        g,
+        {"Check in", H_CHECKIN,
+         "Goes on to the export window: tracks, audio, guide mix and where the export goes (Return).", 104},
+        {"Cancel", H_CANCEL, "Closes the terminal (Esc)."});
+    actionText(g,
+               std::string("Boarding for ") + destination(t.target).longName +
+                   ". Check in to choose the tracks and the options.",
+               r);
   }
 
   // The wheel scrolls the announcements, two at a time (the bottom end is kept when painting).
@@ -289,7 +225,7 @@ class TerminalWindow : public Window {
 
   void onClick(const Hit &h) override {
     if (h.id == H_FLIGHT)
-      t.target = h.idx;
+      t.target = (ExportTarget)h.idx;
     else if (h.id == H_CANCEL)
       close(false);
     else if (h.id == H_CHECKIN)
@@ -298,13 +234,6 @@ class TerminalWindow : public Window {
 };
 
 }  // namespace
-
-// The flight number of a destination (see terminal.h).
-const char *flightNumber(int target) {
-  for (auto &f : kFlights)
-    if (f.target == target) return f.number;
-  return kFlights[0].number;
-}
 
 // Shows the terminal and waits until it is closed (see terminal.h).
 bool runTerminal(HWND parent, TerminalInfo &t) {
@@ -316,7 +245,7 @@ bool runTerminal(HWND parent, TerminalInfo &t) {
 // Paints the terminal into `dc` for the test picture (see terminal.h).
 void terminalPaintTest(TerminalInfo &t, HDC dc, const char *state, void (*clear)()) {
   TerminalWindow w(t);
-  w.paintTest(dc, state ? state : "", clear);
+  w.paintTest(dc, state, clear);
 }
 #endif
 

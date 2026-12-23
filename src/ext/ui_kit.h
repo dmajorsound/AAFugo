@@ -1,9 +1,9 @@
 // AAFugo - session export for REAPER
 // Copyright (C) 2026 dmajorsound. Licensed under the GNU GPL v2 or later.
 //
-// What every AAFugo window shares: drawing in layout pixels (Gfx), the controls (check boxes, rows of choices,
-// buttons), the bar on top with the AAFugo mark and its look menu, the footer with the update note and the dmajorsound
-// mark, and a window procedure that zooms the layout to the window, finds clicks and runs the timers.
+// What every AAFugo window shares: the controls (check boxes, rows of choices, buttons), the bar on top with the AAFugo
+// mark and its look menu, the footer with the update note and the dmajorsound mark, and a window procedure that zooms
+// the layout to the window, finds clicks and runs the timers.
 //
 // A window is designed at a fixed size (W x H layout pixels) and zoomed to its real size, so it grows with the
 // window and stays sharp on every screen. Each window (the terminal, the export window, the boarding pass) derives
@@ -11,35 +11,14 @@
 
 #pragma once
 
-#include <cstdint>
-#include <cstdio>
-#include <functional>
 #include <string>
 #include <vector>
 
-#include "theme.h"
-
-#undef min
-#undef max
+#include "gfx.h"
+#include "update.h"
 
 namespace aafugo {
 namespace ui {
-
-// A printf into a std::string.
-template <typename... A>
-std::string fmt(const char *f, A... a) {
-  char b[1024];
-  snprintf(b, sizeof b, f, a...);
-  return b;
-}
-
-// Converts 0xRRGGBB to a Windows COLORREF.
-inline COLORREF rgbToRef(uint32_t c) {
-  return RGB((c >> 16) & 255, (c >> 8) & 255, c & 255);
-}
-
-// The colors of the AAFugo icon, the same in every look.
-const COLORREF kTile = RGB(0x20, 0x21, 0x25), kTileEdge = RGB(0x3A, 0x3B, 0x41), kWhite = RGB(0xFF, 0xFF, 0xFF);
 
 // What the shared parts of a window do when clicked. A window's own ids start at 1 and stay below these.
 enum CommonHit { H_NONE = 0, H_LOOK = 900, H_LOOK_PICK, H_LOOK_BG, H_UPDATE, H_LOG };
@@ -52,69 +31,35 @@ struct Hit {
   std::string tip;
 };
 
-// Drawing in layout pixels: every call zooms by `s` and shifts by the origin, so the painting code never deals with
-// device pixels.
-struct Gfx {
-  HDC dc;
-  double s, ox, oy;
-  int S(double v) const;
-  int X(double v) const;
-  int Y(double v) const;
-  RECT R(double l, double t, double r, double b) const;
-
-  // Fills a rectangle.
-  void fill(double l, double t, double r, double b, COLORREF c) const;
-
-  // A rounded rectangle, filled, and one with a 1 px border (smooth on Windows and Mac, see round.h).
-  void rfill(double l, double t, double r, double b, double rad, COLORREF c) const;
-  void rbox(double l, double t, double r, double b, double rad, COLORREF line, COLORREF in) const;
-
-  // A filled circle, and a circle line of the given width.
-  void disc(double cx, double cy, double r, COLORREF c) const;
-  void ring(double cx, double cy, double r, double width, COLORREF c) const;
-
-  // A smooth filled polygon, and a smooth line through points.
-  void poly(std::initializer_list<std::pair<double, double>> pts, COLORREF c) const;
-  void line(std::initializer_list<std::pair<double, double>> pts, COLORREF c, double width) const;
-
-  // A dashed straight line (dash and gap in layout pixels).
-  void dashes(double x1, double y1, double x2, double y2, double dash, double gap, COLORREF c, double width) const;
-
-  // One line of text, vertically centered in the rectangle and shortened with "…" when it does not fit.
-  void text(HFONT f, COLORREF c, const std::string &str, double l, double t, double r, double b, int align) const;
-
-  // Returns the width of a text in layout pixels.
-  double width(HFONT f, const std::string &str) const;
-
-  // The check mark of a 16 x 16 box at x, y.
-  void check(double x, double y, COLORREF c) const;
-};
-
-// Splits a text into at most maxLines lines that fit `width`, breaking at spaces; the last line is shortened with
-// "…" when the text does not fit.
-std::vector<std::string> fitLines(const Gfx &g, HFONT f, const std::string &text, double width, int maxLines);
-
-// Shortens a path in the middle ("/Users/bernd/…/AAFugo export") until it fits `width`.
-std::string fitPath(const Gfx &g, HFONT f, const std::string &path, double width);
-
-// Shortens a one-line text with "…" until it fits `width`. At the end by default ("3 plugins on tracks…"), or in the
-// middle with `middle`, so the start and the end of a name stay readable ("WalkAstronaut_S…Effekte.RPP").
-// Why (2026-12-21, Bernd on 0.3.0): long session names and notes were cut off hard at the edge of their box, so a
-// name lost its first letters or its end without a sign that something was missing.
-std::string fitText(const Gfx &g, HFONT f, const std::string &text, double width, bool middle = false);
-
 // Lets the user pick a folder, starting at `start`. Returns false when they cancel.
 bool pickFolder(HWND hwnd, const char *title, const std::string &start, std::string *out);
+
+// The same for the folder updates are downloaded to, which is then kept.
+void chooseUpdateFolder(HWND hwnd);
 
 // Shows a short message over a window.
 void tell(HWND hwnd, const std::string &msg);
 
-// Opens a folder in the Finder or the Explorer.
-void openFolder(const std::string &path);
+// Stores the extension's module handle, which Windows needs to create the windows; called once when the extension
+// loads.
+void setWindowModule(HINSTANCE module);
+
+// The left and right margin of every window, and the row with the buttons at its bottom, in layout pixels.
+const double kL = 24, kR = 856;
+const double kActT = 590, kActB = 618;
 
 // One choice of a row of choices: its label, its hint, and whether it can be picked.
 struct Seg {
   std::string label, tip;
+  bool enabled = true;
+};
+
+// A button in the row at the bottom: its label, what it does, its hint and the least it is wide.
+struct Action {
+  std::string label;
+  int id;
+  std::string tip;
+  double minWidth = 0;
   bool enabled = true;
 };
 
@@ -127,9 +72,6 @@ class Window {
   // The design size in layout pixels, and the window title.
   double W = 880, H = 664;
   std::string title = "AAFugo";
-
-  // Called with "system", "dark" or "light" when the user picks another look.
-  std::function<void(const char *look)> saveLook;
 
   // True when the window was closed with its main button.
   bool accepted = false;
@@ -162,10 +104,10 @@ class Window {
   int hoverId = H_NONE, hoverIdx = -1;
   std::string tip;  // the hint for what the mouse is over
   bool lookMenu = false;
-  std::string updTag, updUrl;         // a newer AAFugo on GitHub
+  NewRelease release;                 // a newer AAFugo on GitHub
   int logErrors = 0, logSerious = 0;  // errors in AAFugo's log since REAPER started, and the serious ones
   bool blinkOn = true;
-  int updPolls = 0;
+  int updatePolls = 0;
   DWORD menuTick = 0;  // when the update note's menu closed (its right-click must not open it again)
   HBRUSH editBrush = nullptr;
 
@@ -213,6 +155,10 @@ class Window {
   void button(const Gfx &g, double l, double t, double r, double b, const std::string &label, int id,
               const std::string &tip, bool primary, bool enabled = true);
   void label(const Gfx &g, const std::string &text, double x, double t, double r);
+  void fact(const Gfx &g, const char *name, const std::string &value, double x, double y, double r);
+  void scrollThumb(const Gfx &g, double r, double t, double b, int first, int shown, int total);
+  double actionButtons(const Gfx &g, const Action &main, const Action &other);
+  void actionText(const Gfx &g, const std::string &text, double r);
   void paintIcon(const Gfx &g, double x, double y, double size);
   double footerTop() const { return H - 32; }
   const Hit *hitAt(int x, int y) const;
@@ -226,11 +172,21 @@ class Window {
   void paint(HDC dc);
   void paintTop(const Gfx &g);
   void paintFooter(const Gfx &g);
+  void paintLogNote(const Gfx &g, double x);
+  void paintUpdateNote(const Gfx &g, double right);
+  void paintDot(const Gfx &g, double x, double mid, bool full);
   void paintLookMenu(const Gfx &g);
-  std::string updateText(std::string *tip);
-  void click(int x, int y);
-  void hover(int x, int y);
-  void updateClick();
+  std::string updateText(const Download &d, std::string *hint);
+
+  // One function for each kind of message.
+  void onOpen();
+  void onTimer(int timer);
+  void onPaint();
+  void onRightClick(POINT p, bool onScreen);
+  void onHoverMove(int x, int y);
+  void onLeftClick(int x, int y);
+  void onCancelKey();
+  void watchDownload();
   void updateMenu(POINT screen);
   void logMenu(POINT screen);
 };

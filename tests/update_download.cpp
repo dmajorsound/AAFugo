@@ -28,23 +28,21 @@ int main(int argc, char **argv) {
   setUpdateFolder(argv[2]);
   updateSetAssetForTest(argv[1]);
   updateDownloadStart(false);
-  double prog = 0;
-  std::string path, err;
-  int st = 1;
-  for (int i = 0; i < 1800 && (st = updateDownloadState(&prog, &path, &err)) == 1; i++)
+  Download d;
+  for (int i = 0; i < 1800 && (d = updateDownload()).state == DownloadState::kRunning; i++)
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
-  if (st != 2) {
-    fprintf(stderr, "download failed (state %d): %s\n", st, err.c_str());
+  if (d.state != DownloadState::kDone) {
+    fprintf(stderr, "download failed (state %d): %s\n", (int)d.state, d.error.c_str());
     return 1;
   }
-  FILE *f = fopen(path.c_str(), "rb");
+  FILE *f = fopen(d.path.c_str(), "rb");
   long size = -1;
   if (f) {
     fseek(f, 0, SEEK_END);
     size = ftell(f);
     fclose(f);
   }
-  printf("downloaded %s (%ld bytes)\n", path.c_str(), size);
+  printf("downloaded %s (%ld bytes)\n", d.path.c_str(), size);
   // an installer, not an error page. AAFugo's installers are small (the 0.1.0 .dmg is ~410 KB),
   // so the floor is 200 KB unless a third argument sets it; GitHub's error pages are a few KB.
   // (2026-11-28, commit c9f709a: the floor was 500 KB before, more than the 0.1.0 installer itself.)

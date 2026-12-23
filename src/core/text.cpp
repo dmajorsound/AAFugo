@@ -5,12 +5,13 @@
 
 #include "text.h"
 
-namespace aafugo {
+#ifdef _WIN32
+#include <windows.h>
 
-// True for the bytes of a UTF-8 character after its first one (they look like 10xxxxxx).
-static bool continuesCharacter(char c) {
-  return ((unsigned char)c & 0xC0) == 0x80;
-}
+#include <cwchar>
+#endif
+
+namespace aafugo {
 
 // Counts the characters of a UTF-8 text: every byte that does not continue a character
 // (continuation bytes look like 10xxxxxx) starts a new one.
@@ -53,6 +54,12 @@ void appendTo(std::string *list, const std::string &entry, const char *separator
   *list += entry;
 }
 
+std::string listText(const std::vector<std::string> &parts) {
+  std::string list;
+  for (size_t i = 0; i < parts.size(); i++) list += (i == 0 ? "" : i + 1 == parts.size() ? " and " : ", ") + parts[i];
+  return list;
+}
+
 const char *plural(size_t n) {
   return n == 1 ? "" : "s";
 }
@@ -62,5 +69,22 @@ std::string lowerCase(std::string text) {
     if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
   return text;
 }
+
+#ifdef _WIN32
+std::wstring wide(const std::string &text) {
+  int n = MultiByteToWideChar(CP_UTF8, 0, text.data(), (int)text.size(), nullptr, 0);
+  std::wstring w(size_t(n), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, text.data(), (int)text.size(), &w[0], n);
+  return w;
+}
+
+std::string narrow(const wchar_t *text) {
+  int length = (int)wcslen(text);
+  int n = WideCharToMultiByte(CP_UTF8, 0, text, length, nullptr, 0, nullptr, nullptr);
+  std::string s(size_t(n), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, text, length, &s[0], n, nullptr, nullptr);
+  return s;
+}
+#endif
 
 }  // namespace aafugo

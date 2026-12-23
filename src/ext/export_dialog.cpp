@@ -10,46 +10,23 @@
 #include <algorithm>
 #include <cmath>
 
-#include "fonts.h"
+#include "../core/text.h"
 #include "ui_kit.h"
 
-#undef min
-#undef max
-
 namespace aafugo {
-
-// Stores the extension's module handle for every AAFugo window (see ui_kit.cpp).
-extern HINSTANCE g_uiModule;
-void exportDialogSetInstance(HINSTANCE module) {
-  g_uiModule = module;
-}
 
 namespace {
 
 using namespace ui;
 
-// Short names for the current look's colors.
-#define kFace (theme().face)
-#define kPanel (theme().panel)
-#define kSoft (theme().soft)
-#define kLine (theme().line)
-#define kEdge (theme().edge)
-#define kInk (theme().ink)
-#define kMute (theme().mute)
-#define kBlue (theme().blue)
-#define kBlueLine (theme().blueLine)
-
 // ---------------------------------------------------------------- layout
 
 // Every position below is in layout pixels of the 880 x 664 design.
-const double kW = 880;
-const double kL = 24, kR = kW - 24;  // the left and right margin
-const double kColL = 460;            // where the right column starts
+const double kColL = 460;  // where the right column starts
 const double kListT = 202, kRowH = 26;
 const int kListRows = 11;                              // track rows the list shows at once
 const double kListB = kListT + kListRows * kRowH + 2;  // the list's bottom edge
 const double kSaveT = 540, kSaveB = 572;               // the row with the folder and the file name
-const double kActT = 590, kActB = 618;                 // the row with Cancel and Export
 // Why (2026-12-21, Bernd on 0.3.0: "textfelder zu klein"): the name box was the narrowest box of the row although
 // the name is the one thing typed here. The folder box gave it room (a long folder is shortened in its middle).
 const double kNameL = 548, kNameR = kR;  // the file name box
@@ -103,10 +80,7 @@ void toggleTrack(ExportChoice &c, int i) {
 // The export window: the choices it shows and changes, the first track row shown and the file name field.
 class ExportWindow : public Window {
  public:
-  explicit ExportWindow(ExportChoice &choice) : c(choice) {
-    title = "AAFugo \xe2\x80\x93 Session Export for REAPER";
-    saveLook = c.saveLook;
-  }
+  explicit ExportWindow(ExportChoice &choice) : c(choice) { title = "AAFugo \xe2\x80\x93 Session Export for REAPER"; }
 
  private:
   ExportChoice &c;
@@ -132,7 +106,7 @@ class ExportWindow : public Window {
   void option(const Gfx &g, double x, double y, double r, const std::string &label, const std::string &hint, bool on,
               bool enabled, int id, const std::string &tip, bool monoHint = false);
   std::string summary();
-  void setTarget(int target);
+  void setTarget(ExportTarget target);
   double extW = 0;  // the width of the extension next to the name field, as measured at the last paint
   bool readBack();
 
@@ -274,13 +248,8 @@ void ExportWindow::paintTarget(const Gfx &g) {
     formats.push_back(
         {"DAWproject", "The open DAWproject format: Nuendo and Cubase 14 and later, Studio One, Bitwig."});
   double r = segments(g, 128, 116, 148, formats, c.target == kTargetDawProject ? 1 : 0, H_FORMAT);
-  const char *hint = c.target == kTargetProTools ? "Clip gain, fades, crossfades, volume and pan. Our reference format."
-                     : c.target == kTargetResolve
-                         ? "Track volume and automation go onto the clips. Pan the tracks and Guide.L / .R by hand."
-                     : c.target == kTargetNuendo ? "Clip gain, fades, crossfades, volume and pan."
-                                                 : "For Nuendo and Cubase 14 or later. Also Studio One and Bitwig.";
-  g.text(fSmall, kMute, hint, r + 16, 116, kR, 148, DT_LEFT);
-  g.fill(0, 160, kW, 161, kLine);
+  g.text(fSmall, kMute, destination(c.target).hint, r + 16, 116, kR, 148, DT_LEFT);
+  g.fill(0, 160, W, 161, kLine);
 }
 
 // Draws the track list on the left: one row per track with its check box, color, name and number of items, and the
@@ -329,12 +298,7 @@ void ExportWindow::paintTracks(const Gfx &g) {
            t.isFolder ? "A folder: the click switches it and every track in it." : "Switches this track on or off.");
   }
 
-  // The scroll bar: a thin thumb that shows where the rows are.
-  if (scrolls) {
-    double track = kListB - kListT - 12, th = std::max(24.0, track * kListRows / n);
-    double ty = kListT + 6 + (track - th) * scroll / std::max(1, n - kListRows);
-    g.rfill(r - 9, ty, r - 5, ty + th, 2, mixColor(kPanel, kInk, 0.25));
-  }
+  scrollThumb(g, r, kListT, kListB, scroll, kListRows, n);
 
   // The non-audio items stay in REAPER.
   if (!c.nonAudioLine.empty()) g.text(fSmall, kMute, c.nonAudioLine, l + 2, kListB + 8, r, kListB + 26, DT_LEFT);
@@ -364,7 +328,7 @@ void ExportWindow::paintOptions(const Gfx &g) {
            {{"Render", "REAPER renders them first, so they sound as in your session. The session stays as it is.", any},
             {"As they are", "They go out as their original files, without take FX, pitch or playrate.", any}},
            c.render ? 0 : 1, H_RENDER);
-  std::string items = fmt("%d item%s", c.renderItems, c.renderItems == 1 ? "" : "s");
+  std::string items = fmt("%d item%s", c.renderItems, plural((size_t)c.renderItems));
   std::string renderHint = !any       ? "No item has take FX, pitch, playrate or stretch markers."
                            : c.render ? items + " will be rendered first, so they sound exactly as in REAPER."
                                       : items + " go out as their original files, without their effects.";
@@ -424,7 +388,7 @@ void ExportWindow::paintOptions(const Gfx &g) {
 
 // Draws the row with the folder (a click chooses another) and the file name (a real text field over its box).
 void ExportWindow::paintSave(const Gfx &g) {
-  g.fill(0, kSaveT - 12, kW, kSaveT - 11, kLine);
+  g.fill(0, kSaveT - 12, W, kSaveT - 11, kLine);
   label(g, "Save to", kL, kSaveT + 7, 88);
   const double pl = 88, pr = 400;
   g.rbox(pl, kSaveT, pr, kSaveB, 8, hovered(H_FOLDER) ? kBlueLine : kEdge, kPanel);
@@ -458,35 +422,23 @@ std::string ExportWindow::summary() {
   if (c.isAaf() && c.linked) parts.push_back("the folder \"" + name + " Audio Files\"");
   if (c.isAaf() && c.guide) parts.push_back(name + "_Guide.wav");
   if (c.hasVideo && c.copyVideo) parts.push_back("a copy of the video");
-  std::string t = "Writes ";
-  for (size_t i = 0; i < parts.size(); i++) t += (i == 0 ? "" : i + 1 == parts.size() ? " and " : ", ") + parts[i];
-  return t + " into this folder.";
+  return "Writes " + listText(parts) + " into this folder.";
 }
 
 // Draws the row with the hint (or what will be written), Cancel and Export.
 void ExportWindow::paintActions(const Gfx &g) {
-  std::string main = c.isAaf() ? "Export AAF" : "Export DAWproject";
-  double pw = std::max(104.0, g.width(fBold, main) + 36);
-  int on = tracksOn(c);
-  button(g, kR - pw, kActT, kR, kActB, main, H_EXPORT,
-         on ? "Saves the project, checks it (Pre-Flight) and writes the export (Return)." : "Switch on a track first.",
-         true, on > 0);
-  double cw = g.width(fBody, "Cancel") + 30;
-  button(g, kR - pw - 10 - cw, kActT, kR - pw - 10, kActB, "Cancel", H_CANCEL, "Closes the window (Esc).", false);
-
-  // The hint for what the mouse is over, else the summary (one or two lines).
-  double hr = kR - pw - 26 - cw;
-  bool hint = !tip.empty();
-  std::vector<std::string> lines = fitLines(g, fSmall, hint ? tip : summary(), hr - kL, 2);
-  double y = (kActT + kActB) / 2 - lines.size() * 8.5;
-  for (auto &ln : lines) {
-    g.text(fSmall, hint ? kInk : kMute, ln, kL, y, hr, y + 17, DT_LEFT);
-    y += 17;
-  }
+  const bool any = tracksOn(c) > 0;
+  const double r = actionButtons(
+      g,
+      {c.isAaf() ? "Export AAF" : "Export DAWproject", H_EXPORT,
+       any ? "Saves the project, checks it (Pre-Flight) and writes the export (Return)." : "Switch on a track first.",
+       104, any},
+      {"Cancel", H_CANCEL, "Closes the window (Esc)."});
+  actionText(g, summary(), r);
 }
 
 // Switches to another target. The file name typed for the old one is kept for it, and the new one's comes back.
-void ExportWindow::setTarget(int target) {
+void ExportWindow::setTarget(ExportTarget target) {
   if (target == c.target) return;
   if (nameEdit) c.names[c.target] = uiGetText(nameEdit);
   c.target = target;
@@ -539,7 +491,7 @@ bool runExportDialog(HWND parent, ExportChoice &c) {
 // Paints the window into `dc` for the test picture (see export_dialog.h).
 void exportDialogPaintTest(ExportChoice &c, HDC dc, const char *state, void (*clear)()) {
   ExportWindow w(c);
-  w.paintTest(dc, state ? state : "", clear);
+  w.paintTest(dc, state, clear);
 }
 #endif
 

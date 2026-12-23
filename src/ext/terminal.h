@@ -10,11 +10,11 @@
 
 #pragma once
 
-#include <functional>
 #include <string>
 #include <vector>
 
-#include "export_dialog.h"
+#include "targets.h"
+#include "theme.h"
 
 namespace aafugo {
 
@@ -35,14 +35,8 @@ struct TerminalInfo {
   std::vector<TerminalNote> notes;
 
   // The destination: the one the menu action asked for, changed on the board.
-  int target = kTargetProTools;
-
-  // Called when the user picks another look ("system", "dark" or "light").
-  std::function<void(const char *look)> saveLook;
+  ExportTarget target = kTargetProTools;
 };
-
-// The flight number of a destination on the board ("AFG 031" for Pro Tools), also printed on the boarding pass.
-const char *flightNumber(int target);
 
 // Shows the terminal over `parent` and waits until it is closed. Returns true when the user checks in; `t.target` is
 // then the destination picked.

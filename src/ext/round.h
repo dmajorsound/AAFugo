@@ -12,10 +12,6 @@ namespace aafugo {
 // Fills a rounded rectangle.
 void uiRoundFill(HDC dc, double l, double t, double r, double b, double rad, COLORREF c);
 
-// Paints the corners outside a rounded rectangle in bg and draws its 1 px border in line (for a panel whose
-// content was drawn square).
-void uiRoundCorners(HDC dc, double l, double t, double r, double b, double rad, COLORREF bg, COLORREF line);
-
 // Fills a smooth polygon; xy holds n points as x, y pairs in device pixels.
 void uiPolyFill(HDC dc, const double *xy, int n, COLORREF c);
 

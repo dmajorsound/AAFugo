@@ -9,9 +9,6 @@
 #include "logo.h"
 #include "theme.h"
 #include "round.h"
-#undef min
-#undef max
-
 namespace aafugo {
 namespace {
 struct Pt {

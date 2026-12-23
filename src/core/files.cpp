@@ -5,9 +5,8 @@
 
 #include "files.h"
 
-#include <cstring>
 #ifdef _WIN32
-#include <filesystem>
+#include "text.h"
 #endif
 
 namespace aafugo {
@@ -17,9 +16,7 @@ namespace aafugo {
 // takes the path as it is. Mac and Linux take UTF-8 paths directly.
 FilePtr openFile(const std::string &path, const char *mode) {
 #ifdef _WIN32
-  std::wstring w = std::filesystem::u8path(path).wstring();
-  std::wstring m(mode, mode + strlen(mode));
-  return FilePtr(_wfopen(w.c_str(), m.c_str()));
+  return FilePtr(_wfopen(wide(path).c_str(), wide(mode).c_str()));
 #else
   return FilePtr(fopen(path.c_str(), mode));
 #endif
@@ -39,14 +36,6 @@ void seekTo(FILE *f, uint64_t pos) {
   _fseeki64(f, (long long)pos, SEEK_SET);
 #else
   fseeko(f, (off_t)pos, SEEK_SET);
-#endif
-}
-
-void skipBytes(FILE *f, uint64_t count) {
-#ifdef _WIN32
-  _fseeki64(f, (long long)count, SEEK_CUR);
-#else
-  fseeko(f, (off_t)count, SEEK_CUR);
 #endif
 }
 

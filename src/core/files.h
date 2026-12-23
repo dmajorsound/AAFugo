@@ -27,10 +27,9 @@ FilePtr openFile(const std::string &path, const char *mode);
 // Reads a whole file. Returns false when it can't be opened.
 bool readFile(const std::string &path, std::string *content);
 
-// Moves to a position in a file, or by a distance from where it stands, and tells the position. Unlike fseek and
+// Moves to a position in a file, and tells the position. Unlike fseek and
 // ftell they also work past 2 GB on Windows.
 void seekTo(FILE *f, uint64_t pos);
-void skipBytes(FILE *f, uint64_t count);
 long long tellPos(FILE *f);
 
 // True when the file exists and can be opened for reading.

@@ -20,11 +20,10 @@
 #include "../src/core/session.h"
 #include "../src/ext/boarding_pass.h"
 #include "../src/ext/export_dialog.h"
+#include "../src/ext/session_facts.h"
 #include "../src/ext/terminal.h"
 #include "../src/ext/theme.h"
-
-#undef min
-#undef max
+#include "../src/ext/update.h"
 
 using namespace aafugo;
 
@@ -236,7 +235,7 @@ int main(int argc, char **argv) {
   SWELL_Polygon = mPoly;
   GetTextMetrics = mTm;
 
-  // The session and the choices, as main.cpp fills them in.
+  // The session and the choices, as export_flow.cpp fills them in.
   Session s = loadRpp(argv[1]);
   std::string state = argc > 4 ? argv[4] : "";
   ExportChoice c;
@@ -248,7 +247,7 @@ int main(int argc, char **argv) {
   std::string file = std::filesystem::u8path(argv[1]).filename().u8string();
   std::string stem = std::filesystem::u8path(argv[1]).stem().u8string();
   c.sessionLine = file + " \xc2\xb7 48 kHz \xc2\xb7 30 fps \xc2\xb7 " + s.tc(0);
-  c.nonAudioLine = s.nonaudio.empty() ? "" : "1 video item stays in REAPER, not exported.";
+  c.nonAudioLine = s.nonAudio.empty() ? "" : "1 video item stays in REAPER, not exported.";
   c.names[0] = stem + "_ProTools";
   c.names[1] = c.names[2] = stem + "_Nuendo-Cubase";
   c.names[3] = stem + "_Resolve";
@@ -257,34 +256,23 @@ int main(int argc, char **argv) {
   c.videoInfo = "SpottingDemo_Picture.mp4 \xc2\xb7 18 MB";
   c.linked = state.find("linked") != std::string::npos;
   c.render = state.find("asis") == std::string::npos;
-  for (auto &t : s.tracks) {
-    ExportTrack et;
-    et.name = t.name;
-    if (t.color.size() == 7) et.color = (uint32_t)std::stoul(t.color.substr(1), nullptr, 16);
-    et.items = (int)t.clips.size();
-    et.depth = t.depth;
-    et.isFolder = t.isFolder;
-    c.tracks.push_back(et);
-    for (auto &cl : t.clips)
-      if (!cl.needsRender.empty() && !cl.muted) c.renderItems++;
-  }
+  c.tracks = exportTracks(s);
+  c.renderItems = renderItemCount(s);
   if (c.tracks.size() > 3) c.tracks[3].include = false;
   c.folderLevels = folderLevelsText(s);
-  setThemeMode(argc > 3 && !strcmp(argv[3], "dark") ? 1 : 2);
+  setThemeMode(argc > 3 && !strcmp(argv[3], "dark") ? kThemeDark : kThemeLight);
 
   svg.clear();
   std::string which = argc > 5 ? argv[5] : "export";
   if (which == "terminal") {
-    // The terminal, filled in the way main.cpp does.
+    // The terminal, filled in the way export_flow.cpp does.
     TerminalInfo t;
     t.target = c.target;
     t.sessionLine = c.sessionLine;
     t.passenger = stem;
     t.gate = s.tc(0);
     t.seat = "48 kHz \xc2\xb7 30 fps";
-    int items = 0;
-    for (auto &tr : s.tracks) items += (int)tr.clips.size();
-    t.luggage = std::to_string(s.tracks.size()) + " tracks \xc2\xb7 " + std::to_string(items) + " items";
+    t.luggage = counted(s.tracks.size(), "track") + " \xc2\xb7 " + counted((size_t)itemCount(s), "item");
     t.length = "4:03";
     t.carryOn = c.videoInfo;
     for (auto &f : s.findings) t.notes.push_back({f.level, f.title, f.detail});
@@ -298,7 +286,6 @@ int main(int argc, char **argv) {
     b.gate = s.tc(0);
     b.seat = "48 kHz \xc2\xb7 30 fps";
     b.travelClass = c.target == kTargetDawProject ? "DAWproject" : c.linked ? "Linked BWF" : "Embedded";
-    b.flight = flightNumber(c.target);
     b.folder = c.folder;
     b.onBoard = {{22, "tracks"}, {89, "clips"}, {99, "fades"}, {8, "crossfades"}, {56, "clip gains"}};
     b.baggage = {{b.passenger, c.linked ? "AAF \xc2\xb7 1.2 MB" : "AAF \xc2\xb7 412 MB"}};
@@ -320,26 +307,25 @@ int main(int argc, char **argv) {
   return 0;
 }
 
-// The update check lives in update.cpp, which talks to the network: stand-ins for the test picture.
+// The update check lives in update.cpp, which talks to the network, and system.cpp opens other programs: stand-ins for
+// the test picture.
 namespace aafugo {
-int updateCheckState(std::string *, std::string *) {
-  return 2;
+bool updateCheckDone() {
+  return true;
 }
-void openWebPage(const std::string &) {}
-std::string updateAssetUrl() {
-  return "https://github.com/dmajorsound/AAFugo/releases/download/v0.3.1/AAFUGO-0.3.1-mac.dmg";
+NewRelease newRelease() {
+  return {"0.3.1", "", "https://github.com/dmajorsound/AAFugo/releases/download/v0.3.1/AAFUGO-0.3.1-mac.dmg"};
 }
 std::string updateFolder() {
   return "/Users/bernd/Downloads";
 }
 void setUpdateFolder(const std::string &, bool) {}
 void updateDownloadStart(bool) {}
-int updateDownloadState(double *progress, std::string *path, std::string *error) {
-  if (progress) *progress = 0;
-  if (path) *path = "";
-  if (error) *error = "";
-  return 0;
+Download updateDownload() {
+  return {};
 }
-void openInstaller(const std::string &) {}
+void updateNext() {}
+void openReleasePage() {}
+void openWithSystem(const std::string &) {}
 void revealInFileBrowser(const std::string &) {}
 }  // namespace aafugo

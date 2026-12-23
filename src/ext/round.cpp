@@ -73,30 +73,6 @@ void uiRoundFill(HDC dc, double l, double t, double r, double b, double rad, COL
   g.FillPath(&br, &p);
 }
 
-// Paints the four corners outside a rounded rectangle in bg, then its 1 px border in line.
-void uiRoundCorners(HDC dc, double l, double t, double r, double b, double rad, COLORREF bg, COLORREF line) {
-  gdipStart();
-  Gdiplus::Graphics g(dc);
-  g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-  g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
-  float L = (float)l, T = (float)t, R = (float)r, B = (float)b, d = (float)rad * 2;
-  // The four corner pieces: a square minus a quarter circle.
-  Gdiplus::SolidBrush br(gc(bg));
-  float cs[4][2] = {{L, T}, {R - (float)rad, T}, {R - (float)rad, B - (float)rad}, {L, B - (float)rad}};
-  float st[4] = {180, 270, 0, 90};
-  float ax[4] = {L, R - d, R - d, L}, ay[4] = {T, T, B - d, B - d};
-  for (int i = 0; i < 4; i++) {
-    Gdiplus::GraphicsPath p(Gdiplus::FillModeAlternate);
-    p.AddRectangle(Gdiplus::RectF(cs[i][0], cs[i][1], (float)rad, (float)rad));
-    p.AddPie(ax[i], ay[i], d, d, st[i], 90);
-    g.FillPath(&br, &p);
-  }
-  Gdiplus::GraphicsPath p;
-  addRound(p, L + 0.5f, T + 0.5f, R - 0.5f, B - 0.5f, (float)rad - 0.5f);
-  Gdiplus::Pen pen(gc(line), 1.0f);
-  g.DrawPath(&pen, &p);
-}
-
 // Fills a polygon, anti-aliased.
 void uiPolyFill(HDC dc, const double *xy, int n, COLORREF c) {
   if (n < 3) return;
@@ -213,60 +189,6 @@ void uiRoundFill(HDC dc, double l, double t, double r, double b, double rad, COL
   arc(pts, r - rad, b - rad, rad, 0);
   arc(pts, l + rad, b - rad, rad, 90);
   poly(dc, pts, c);
-}
-
-// Paints the corners outside a rounded rectangle in bg and draws its border in line.
-void uiRoundCorners(HDC dc, double l, double t, double r, double b, double rad, COLORREF bg, COLORREF line) {
-#ifdef __APPLE__
-  if (cgOf(dc)) {
-    double cx[4] = {l + rad, r - rad, r - rad, l + rad}, cy[4] = {t + rad, t + rad, b - rad, b - rad};
-    double kx[4] = {l, r, r, l}, ky[4] = {t, t, b, b};
-    double a0[4] = {180, 270, 0, 90};
-    for (int k = 0; k < 4; k++) {
-      std::vector<double> xy = {kx[k], ky[k]};
-      for (int i = 0; i <= 10; i++) {
-        double a = (a0[k] + 9.0 * i) * 3.14159265358979323846 / 180.0;
-        xy.push_back(cx[k] + rad * std::cos(a));
-        xy.push_back(cy[k] + rad * std::sin(a));
-      }
-      cgPath(dc, xy.data(), (int)xy.size() / 2, bg, true, 0);
-    }
-    std::vector<double> o;
-    roundPts(o, l + 0.5, t + 0.5, r - 0.5, b - 0.5, rad - 0.5);
-    o.push_back(o[0]);
-    o.push_back(o[1]);
-    cgPath(dc, o.data(), (int)o.size() / 2, line, false, 1.0);
-    return;
-  }
-#endif
-  double cx[4] = {l + rad, r - rad, r - rad, l + rad}, cy[4] = {t + rad, t + rad, b - rad, b - rad};
-  double kx[4] = {l, r, r, l}, ky[4] = {t, t, b, b};
-  double a0[4] = {180, 270, 0, 90};
-  for (int i = 0; i < 4; i++) {
-    std::vector<POINT> pts;
-    pts.push_back({(LONG)std::lround(kx[i]), (LONG)std::lround(ky[i])});
-    arc(pts, cx[i], cy[i], rad, a0[i]);
-    poly(dc, pts, bg);
-  }
-  HPEN pen = CreatePen(PS_SOLID, 1, line);
-  HGDIOBJ op = SelectObject(dc, pen);
-  for (int i = 0; i < 4; i++) {
-    std::vector<POINT> pts;
-    arc(pts, cx[i], cy[i], rad - 0.5, a0[i]);
-    MoveToEx(dc, pts[0].x, pts[0].y, NULL);
-    for (size_t k = 1; k < pts.size(); k++) LineTo(dc, pts[k].x, pts[k].y);
-  }
-  // The straight edges between the corners.
-  MoveToEx(dc, (int)std::lround(l + rad), (int)std::lround(t), NULL);
-  LineTo(dc, (int)std::lround(r - rad), (int)std::lround(t));
-  MoveToEx(dc, (int)std::lround(r - 1), (int)std::lround(t + rad), NULL);
-  LineTo(dc, (int)std::lround(r - 1), (int)std::lround(b - rad));
-  MoveToEx(dc, (int)std::lround(l + rad), (int)std::lround(b - 1), NULL);
-  LineTo(dc, (int)std::lround(r - rad), (int)std::lround(b - 1));
-  MoveToEx(dc, (int)std::lround(l), (int)std::lround(t + rad), NULL);
-  LineTo(dc, (int)std::lround(l), (int)std::lround(b - rad));
-  SelectObject(dc, op);
-  DeleteObject(pen);
 }
 
 // Fills a polygon, smooth through Core Graphics where possible.
