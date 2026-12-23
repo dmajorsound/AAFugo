@@ -10,14 +10,18 @@ the Terminal (destination and Pre-Flight notes), the export window and the board
 Flight Report follow.
 
 ## What is here
-- `src/core` – C++ core: reads the REAPER session (tracks, folders, items, fades, crossfades,
-  item gain, takes, colors, plugins), Pre-Flight list, non-audio sorting, DAWproject writer.
-- `src/ext` – the REAPER extension (reaper_aafugo.dylib / .dll): menu and export flow (main), the windows
-  (ui_kit, terminal, export_dialog, boarding_pass), the log (log), updates (update).
+- `src/core` – C++ core, without REAPER: reads the REAPER session (rpp_tree, session, lanes, envelope, wav),
+  Pre-Flight list (preflight), non-audio sorting (nonaudio), AAF writer (aaf and aaf_*, compound_file),
+  DAWproject writer (dawproject, zip).
+- `src/ext` – the REAPER extension (reaper_aafugo.dylib / .dll). One file per job: entry point (main), actions and
+  menu (actions, extension_menu), the export step by step (export_flow, render, video), sorting (sort_items),
+  the windows (terminal, export_dialog, boarding_pass, built from ui_kit, gfx and theme), the destinations
+  (targets), the log (log), updates (update, http).
 - `tools/render_export_window.sh` – draws the windows as SVG pictures without REAPER, to check the layout.
 - `src/cli` – `aafugo-cli`, the export without REAPER, for testing.
 - `prototype/` – the Python format prototype (AAF via pyaaf2, DAWproject, FCPXML, Flight Report
-  PDF) that the C++ code follows. The DAWproject output of both is byte-identical.
+  PDF) that the C++ code follows. The DAWproject content of both is the same; only the indentation of
+  folder tracks differs.
 - `installer/mac_dmg` – background of the Mac disk image (same layout as OLAAF).
 
 ## Build

@@ -20,8 +20,8 @@ namespace {
 
 // The numbers of the REAPER actions used here.
 const int kRenderItemsToNewTake = 40601;  // Item: Render items to new take
-const int kRenderProject =
-    42230;  // File: Render project, using the most recent render settings, auto-close render dialog
+// File: Render project, using the most recent render settings, auto-close render dialog
+const int kRenderProject = 42230;
 
 // Items REAPER has to render before they travel: take FX, playrate, pitch, stretch markers.
 bool needsRender(MediaItem *item) {
