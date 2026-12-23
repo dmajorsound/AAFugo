@@ -513,6 +513,8 @@ void Window::paintTop(const Gfx &g) {
 
   // "AAF" in blue, "ugo" in the text color, and the version under it. The boxes of the name reach a little below
   // the version's top, so the tail of the "g" is not cut off; the "g" stands to the right of the short version.
+  // The name is written "AAFugo" since Bernd's decision of 2026-12-14 (commit e17631b); the tail of the "g" was
+  // cut off at first and got its room the same day (commit 22a14d1).
   double aw = g.width(fWord, "AAF");
   g.text(fWord, kBlue, "AAF", nx, mid - 21, nx + aw + 2, mid + 12, DT_LEFT);
   g.text(fWord, kInk, "ugo", nx + aw, mid - 21, wordR + 4, mid + 12, DT_LEFT);
@@ -575,6 +577,8 @@ void Window::paintFooter(const Gfx &g) {
 
   // Errors in AAFugo's log, next to the version: red with a blinking dot when one is serious, else quiet grey text
   // that does not distract. A click saves or sends the log.
+  // Bernd's choice (2026-12-14, commit f88cf7a): at first every error blinked; now only a crash, an export that was
+  // not written or an unexpected error does.
   if (logErrors > 0) {
     double x = 24 + g.width(fTiny, ver) + 18;
     std::string note = fmt("%d error%s \xc2\xb7 Log", logErrors, logErrors == 1 ? "" : "s");

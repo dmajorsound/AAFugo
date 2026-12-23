@@ -2,6 +2,10 @@
 // Copyright (C) 2026 dmajorsound. Licensed under the GNU GPL v2 or later.
 //
 // aafugo-cli: the export without REAPER, for testing.
+// Why it exists: REAPER, Pro Tools and Nuendo are only at Bernd's, so every change is checked here first with the
+// SpottingDemo session (expected: tracks 22, clips 89, fades 99, crossfades 8, gains 56) and read back with pyaaf2 or
+// OLAAF's olaaf-cli. The options came with the features they test: --linked with PR #2 (2026-12-13), the guide length
+// with PR #3 (2026-12-13), aaf-resolve, --fold-folders and --level-on-clips with PR #8 (2026-12-14).
 //   aafugo-cli [--linked] [--fold-folders] [--level-on-clips] <session.rpp> <out dir>
 //   [dawproject|aaf|aaf-pt|aaf-resolve] [guide.wav guide-position]
 // --linked writes the AAF's audio as WAV files into "<AAF name> Audio Files" instead of embedding it.

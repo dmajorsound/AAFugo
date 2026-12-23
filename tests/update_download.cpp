@@ -47,6 +47,7 @@ int main(int argc, char **argv) {
   printf("downloaded %s (%ld bytes)\n", path.c_str(), size);
   // an installer, not an error page. AAFugo's installers are small (the 0.1.0 .dmg is ~410 KB),
   // so the floor is 200 KB unless a third argument sets it; GitHub's error pages are a few KB.
+  // (2026-11-28, commit c9f709a: the floor was 500 KB before, more than the 0.1.0 installer itself.)
   long long floorBytes = argc > 3 ? std::atoll(argv[3]) : 200000;
   return size > floorBytes ? 0 : 1;
 }

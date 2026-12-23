@@ -105,8 +105,9 @@ extern char **environ;
 namespace fs = std::filesystem;
 
 static int g_cmdExport = 0, g_cmdExportPT = 0, g_cmdExportDP = 0, g_cmdExportDV = 0, g_cmdSort = 0, g_cmdManual = 0;
-// Commands of the update entry. Until the 0.3 dialog brings a footer note like OLAAF has,
-// the update lives as one entry (with a submenu) at the end of the AAFugo menu.
+// Commands of the update entry: one entry (with a submenu) at the end of the AAFugo menu, taken over from OLAAF 0.8.7
+// in 0.2.0 (2026-11-28, commit b57c9d1) while AAFugo had no window of its own. Since 0.3 (2026-12-13, commit 0bb2d61)
+// the footer of every AAFugo window shows the update note as well; the menu entry was kept.
 static int g_cmdUpd = 0, g_cmdUpdOnly = 0, g_cmdUpdInstall = 0, g_cmdUpdReveal = 0, g_cmdUpdFolder = 0,
            g_cmdUpdNews = 0;
 static const char *kTitle = "AAFugo";
@@ -145,6 +146,8 @@ static void openManualPage(const char *url) {
 // Tells the user that something went wrong and writes it to AAFugo's log, so the footer of the
 // next AAFugo window shows it and it can be sent to support.
 // `serious` marks what should not happen at all; it makes the note blink.
+// The log is Bernd's request (2026-12-14, commit 34979f7); blinking only for serious problems is his choice too
+// (commit f88cf7a): ordinary errors stay a quiet grey note so they don't distract while working.
 static void fail(const std::string &msg, bool serious = false) {
   aafugo::logError(msg, serious);
   ShowMessageBox(msg.c_str(), kTitle, 0);
@@ -162,6 +165,8 @@ static bool needsRender(MediaItem *it) {
 
 // Renders the items with FX / pitch / playrate to new takes, saves a copy of the project with them,
 // then undoes the render: the session stays as it was, the copy points at the rendered files.
+// Why this way (0.2.0, 2026-11-28, commit b57c9d1; confirmed working by Bernd): the export must never change the
+// user's session, but REAPER's own render action is what makes the items sound exactly as they play.
 static bool renderedCopy(const std::string &projFile, std::string *copy, int *count) {
   // Remember the user's item selection (we have to change it to render) and find the
   // items that need rendering.
@@ -215,6 +220,8 @@ static bool videoRange(double *start, double *end) {
 
 // Renders the master mix (stereo WAV, project sample rate) of start..end into dir/name.wav with
 // REAPER's renderer, then puts the user's render settings back as they were.
+// Bernd's request (0.2.3, 2026-12-10, commit c17db22): a stereo guide mix over the length of the first video item
+// (no video: the whole project). Bernd checked the result: 24-bit PCM, 48 kHz, sound and bit depth fine.
 static bool renderGuide(const fs::path &dir, const std::string &name, double start, double end, int sr,
                         std::string *out) {
   const char *nums[] = {"RENDER_SETTINGS", "RENDER_BOUNDSFLAG", "RENDER_CHANNELS",  "RENDER_SRATE", "RENDER_STARTPOS",
@@ -235,7 +242,7 @@ static bool renderGuide(const fs::path &dir, const std::string &name, double sta
   // video came out 5.066 s long, 32 samples short. So the range is widened here, the start down
   // to the millisecond before it and the end by a few frames, and the file is cut to the exact
   // video length below. The tiny extra amounts keep a whole millisecond from turning into the
-  // one before through rounding.
+  // one before through rounding. (2026-12-13, bug, PR #3; Bernd confirmed the guide now ends flush with the video.)
   double renderStart = std::max(0.0, std::floor(start * 1000.0 + 1e-6) / 1000.0);
   double renderEnd = end + 0.1;
 
@@ -329,8 +336,9 @@ static std::string sizeText(unsigned long long bytes) {
 // are remembered for every project (REAPER's extension settings). The folder and the file names
 // belong to one project, so they are stored in the project itself, and only when they differ
 // from the defaults: a project that is renamed or moved then still gets fresh defaults.
+// (Introduced with the export window, 2026-12-13, PR #2.)
 // The settings section stays "AAFUGO" in capitals, as before the app was called AAFugo, so the
-// choices made with an older version are kept.
+// choices made with an older version are kept (Bernd's renaming to AAFugo, 2026-12-14, commit e17631b).
 static std::string projState(const char *key) {
   std::vector<char> b(4096, 0);
   GetProjExtState(nullptr, "AAFUGO", key, b.data(), (int)b.size());
@@ -348,6 +356,8 @@ static const char *const kNameKeys[aafugo::kTargetCount] = {"name_protools", "na
 
 // The default file name for a target: "<project>_ProTools", "<project>_Resolve", or "<project>_Nuendo-Cubase" for
 // the general AAF and the DAWproject.
+// The general AAF kept "_Nuendo-Cubase" when it became "Others" (2026-12-14, PR #8); a new name was asked about
+// that day but not decided.
 static std::string defaultName(const std::string &projName, int target) {
   return projName + (target == aafugo::kTargetProTools  ? "_ProTools"
                      : target == aafugo::kTargetResolve ? "_Resolve"
@@ -424,6 +434,8 @@ static std::string lengthText(double seconds) {
 
 // Shows the terminal: the departures board with the destinations, the session's facts and the
 // Pre-Flight notes. Returns false when the user cancels; `target` gets the destination picked.
+// Bernd's request (2026-12-14, "a start window with a terminal and a boarding pass at the end", commit ebc8734): the
+// terminal replaced the Pre-Flight message box, the boarding pass the "Cheers" message at the end.
 static bool askDestination(aafugo::ExportTarget *target, const std::string &projFile, const aafugo::Session &s) {
   aafugo::TerminalInfo t;
   t.target = *target;
@@ -455,7 +467,8 @@ static bool askChoices(aafugo::ExportTarget target, const std::string &projFile,
 
   // The defaults are what AAFugo 0.2 did without asking: "<project folder>/AAFugo export",
   // "<project>_ProTools" (or _Nuendo-Cubase), audio embedded, no video copy, guide mix on, and
-  // the items with take FX, pitch or playrate rendered.
+  // the items with take FX, pitch or playrate rendered. (PR #2, 2026-12-13: someone who just clicks
+  // through gets exactly the export of 0.2.3.) Folder levels start off, Bernd's choice (2026-12-14, PR #8).
   std::string defFolder = (proj.parent_path() / "AAFugo export").u8string();
   std::string f = projState("folder");
   c->folder = f.empty() ? defFolder : f;
@@ -520,6 +533,8 @@ static void keepChosenTracks(aafugo::Session &s, const aafugo::ExportChoice &c) 
 
 // Copies the session's video files into the export folder. Each copied file goes into the
 // boarding pass's baggage, and a note says where the video starts or what could not be copied.
+// Why a copy and not inside the AAF (Bernd, 2026-12-09; the copy came with PR #2, 2026-12-13): Pro Tools takes
+// picture from an AAF only as Avid MXF (DNxHD), so an MP4 travels as a file of its own next to the AAF.
 static void copyVideos(const fs::path &dir, const aafugo::Session &s, aafugo::BoardingInfo *pass) {
   double first = 0;
   std::vector<std::string> videos = videoFiles(&first);
@@ -654,6 +669,7 @@ static void exportSteps(aafugo::ExportTarget target) {
                            (r.pluginsSkipped == 1 ? " plug-in was" : " plug-ins were") + " left out.");
   } else {
     aafugo::AafOptions o;
+    // Pro Tools cuts track names after 31 characters, so AAFugo does it itself and keeps the endings (PR #1).
     if (target == aafugo::kTargetProTools) o.nameLimit = 31;
     o.trackLevelOnClips = target == aafugo::kTargetResolve;  // Fairlight ignores track levels in an AAF
     o.tmpDir = dir.u8string();
@@ -724,7 +740,7 @@ static void exportSteps(aafugo::ExportTarget target) {
 }
 
 // The export from the menu, guarded: an unexpected error anywhere in it is caught, shown and
-// written to the log instead of taking REAPER down.
+// written to the log instead of taking REAPER down. (With the error log, 2026-12-14, commit 34979f7.)
 static void exportSession(aafugo::ExportTarget target) {
   try {
     exportSteps(target);
@@ -1050,6 +1066,7 @@ static void updateMenuEntry(HMENU menu) {
 
 // Extensions > dmajorsound > AAFugo > ... . The "dmajorsound" submenu is shared with OLAAF and the
 // other dmajorsound extensions: each finds it by its exact name and only creates it when it's missing.
+// (Since 0.2.1, 2026-12-09, commit c7b6aed; the same rule as OLAAF's findOrAddSubmenu.)
 static std::string menuText(HMENU menu, int pos, HMENU *sub) {
   char buf[256] = {0};
   MENUITEMINFO mi;
@@ -1095,7 +1112,8 @@ static HMENU findOrAddSubmenu(HMENU parent, const char *name) {
 static HMENU g_dmMenu = nullptr, g_aafMenu = nullptr;
 
 // a dot on "AAFugo" while a new version is out ("dmajorsound" keeps its exact name: the other
-// dmajorsound extensions find the shared submenu by it)
+// dmajorsound extensions find the shared submenu by it). Rejected: the dot on "dmajorsound" itself, because
+// a changed name there would make OLAAF and the others create a second "dmajorsound" menu.
 static void markUpdate() {
   if (updTag().empty() || !g_dmMenu || !g_aafMenu) return;
   for (int i = 0; i < GetMenuItemCount(g_dmMenu); i++) {
@@ -1151,7 +1169,8 @@ extern "C" REAPER_PLUGIN_DLL_EXPORT int REAPER_PLUGIN_ENTRYPOINT(REAPER_PLUGIN_H
   // The log lives in REAPER's resource folder, in "AAFUGO" (see log.h). The folder keeps its old
   // capital name, so the log of an older version is found and continued.
   aafugo::logInit((std::filesystem::u8path(GetResourcePath()) / "AAFUGO").u8string());
-  // The 0.1 id stays (it keeps shortcuts): it is now the general AAF for Nuendo, Cubase, Logic and others.
+  // The 0.1 id stays (it keeps shortcuts): it is now the general AAF for Nuendo, Cubase, Logic and others
+  // (renamed "Others" by Bernd on 2026-12-14, commits a7d878f and 60e928e; it was "Export AAF for Nuendo / Cubase").
 
   // Register the actions. The string ids are what REAPER stores for shortcuts and toolbars,
   // so they must never change; the second text is the name in the action list.
@@ -1164,6 +1183,7 @@ extern "C" REAPER_PLUGIN_DLL_EXPORT int REAPER_PLUGIN_ENTRYPOINT(REAPER_PLUGIN_H
                                            nullptr};
   g_cmdExportPT = plugin_register("custom_action", &expPT);
   g_cmdExportDP = plugin_register("custom_action", &expDP);
+  // DaVinci Resolve got its own action when it got its own AAF (2026-12-14, commit 221c715, PR #8).
   static custom_action_register_t expDV = {0, "DMAJORSOUND_AAFUGO_EXPORT_RESOLVE",
                                            "AAFugo: Export AAF for DaVinci Resolve...", nullptr};
   g_cmdExportDV = plugin_register("custom_action", &expDV);

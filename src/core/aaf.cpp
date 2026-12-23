@@ -1,5 +1,9 @@
 // AAF writer: a compound file (CFB v3) holding the AAF object tree.
 // Layout and byte formats follow pyaaf2's output, which Nuendo 13 and OLAAF read (see aaf.h).
+//
+// How it is checked without Pro Tools or Nuendo: aafugo-cli writes the AAF, pyaaf2 and OLAAF's olaaf-cli read it
+// back. Neither of them checks the file header's class id, so the real test stays an import at Bernd's (see the
+// header in Cfb::write: that is what they missed before 0.2.2).
 
 #include "aaf.h"
 
@@ -243,11 +247,15 @@ const Bytes &CONTAINER_AAF() {
 
 // The container for audio that lives in a file of its own next to the AAF (linked media).
 // The AAF SDK's own linked-WAV example names this container for external files.
+// Linked media came with the export window (2026-12-13, PR #2); Bernd confirmed the same day that Pro Tools and
+// Nuendo open linked AAFs and find the files.
 const Bytes &CONTAINER_EXTERNAL() {
   static Bytes b = hex("72b51343bad8d211809b006008143e6f");
   return b;
 }
 
+// The WAVE codec. Added in 0.2.2 (2026-12-09, commit 1d7f77b), together with its definition in the template
+// (weak-reference tag 7, TAG_CODEC): the audio is described as RIFF WAVE, the way Nuendo writes it.
 const Bytes &CODEC_WAVE() {
   static Bytes b = hex("b1090f829bebd211809f006008143e6f");
   return b;
@@ -476,8 +484,10 @@ bool Cfb::write(const std::string &path, std::string *err, long long *bytes) {
 
   // The 512-byte header: signature, file kind, version 3 (512-byte sectors), where the
   // directory, mini FAT and DIFAT start, and the first 109 FAT sector numbers.
-  //'s class id says "AAF file, 512-byte sectors" (AAFFileKind_Aaf512Binary): without it
+  // The header's class id says "AAF file, 512-byte sectors" (AAFFileKind_Aaf512Binary): without it
   // the AAF SDK (Nuendo, Pro Tools) refuses the file with AAFRESULT_NOT_AAF_FILE (0x8012001D)
+  // Why (2026-12-09, bug, 0.2.2 / commit 1d7f77b): until then Nuendo showed 8012001D and Pro Tools said the file
+  // "does not contain data that can be imported", while pyaaf2 and OLAAF read it fine, because they don't check it.
   Bytes h = hex("d0cf11e0a1b11ae1") + auid("42464141-000d-4d4f-060e-2b34010101ff");
   put16(h, 0x3E);
   put16(h, 3);
@@ -872,7 +882,7 @@ bool extractChannel(const std::string &src, const WavData &w, int ch, const std:
 // The header of a mono PCM WAV file: RIFF, "fmt " and "data" chunk heads, 44 bytes. With
 // `bext`, a Broadcast WAV "bext" chunk goes between "fmt " and "data": it carries the time
 // reference (samples since midnight), so Pro Tools and Nuendo can spot a linked file to its
-// original time stamp, and AAFugo as the originator.
+// original time stamp, and AAFugo as the originator. (The bext part came with linked media, 2026-12-13, PR #2.)
 Bytes monoWavHeader(int rate, int bits, uint64_t frames, bool bext = false, uint64_t timeRef = 0,
                     const std::string &description = "") {
   int nb = bits / 8;
@@ -998,6 +1008,8 @@ AafSummary writeAaf(const Session &sessionIn, const std::string &path, const Aaf
   // ---- the guide mix goes on top, as a track of its own ------------------------------------
   // It is added to a copy of the session as an ordinary first track with one clip, so it runs
   // through exactly the same code as every other track.
+  // Bernd's request (0.2.3, 2026-12-10, commit c17db22): the stereo master mix as the top track "Guide", at the
+  // video's position. Since 2026-12-13 (PR #3) it is exactly as long as the video.
   Session withGuide;
   const Session *sp = &sessionIn;
   if (!opt.guidePath.empty()) {
@@ -1086,6 +1098,8 @@ AafSummary writeAaf(const Session &sessionIn, const std::string &path, const Aaf
     m->set(0x4402, utf16z(name)).set(0x4401, id).set(0x4405, now).set(0x4404, now);
   };
   // A timeline slot (a track) on a mob: id, name, edit rate, what it plays, its track number.
+  // Every slot carries a PhysicalTrackNumber: without it Nuendo refused the file with 801200CF
+  // (AAFRESULT_PROP_NOT_PRESENT), one of the fixes that made the AAF open by 0.2.2 (2026-12-09).
   auto slot = [&](Obj *m, unsigned slotId, const std::string &name, long rate, Obj *seg, unsigned phys) {
     Obj *sl = pool.make("3b00");
     sl->set(0x4801, u32(slotId)).set(0x4802, utf16z(name)).set(0x4b02, i64(0)).set(0x4b01, rational(rate, 1));
@@ -1146,6 +1160,10 @@ AafSummary writeAaf(const Session &sessionIn, const std::string &path, const Aaf
     }
 
     // the media name the mixer sees: "Rain.L" / "Rain.R" for stereo, "Rain.3" for more channels
+    // Why mono per channel (0.2.0, 2026-11-28, commit b57c9d1): Nuendo 13 always reads embedded audio as mono (an
+    // interleaved stereo essence came out as noise), ignores the Audio Channel Combiner and writes stereo itself as
+    // mono pairs. Pro Tools, Avid and OLAAF join .L / .R into a stereo clip again. Rejected: interleaved stereo
+    // essence.
     std::string name = base;
     if (ch < 0)
       name = stem(src.path) + ".mono";
@@ -1192,6 +1210,8 @@ AafSummary writeAaf(const Session &sessionIn, const std::string &path, const Aaf
     // RIFF WAVE, the way Nuendo writes it (and Pro Tools reads it): a WAVEDescriptor whose
     // Summary is the mono file's 44-byte header. Embedded, the essence is the whole mono WAV
     // inside the AAF; linked, the descriptor carries a locator with the file's URL instead.
+    // Why (0.2.2, 2026-12-09, commit 1d7f77b): rejected the PCMDescriptor used before; Nuendo opened it, Pro Tools did
+    // not reliably.
     Bytes wav = monoWavHeader(w.rate, w.bits, (uint64_t)frames);
     Obj *desc = pool.make("2c00");
     desc->set(0x3801, wav).set(0x3001, rational(w.rate, 1)).set(0x3002, i64(frames));
@@ -1252,7 +1272,8 @@ AafSummary writeAaf(const Session &sessionIn, const std::string &path, const Aaf
 
   // ---- unique track names ------------------------------------------------------------------
   // Pro Tools renames duplicates on import, Nuendo shows them twice: the second gets " (2)".
-  // The number is kept apart from the name, so that shortening a long name never cuts it off.
+  // The number is kept apart from the name, so that shortening a long name never cuts it off
+  // (2026-12-12, bug, PR #1: the 31-character cut used to swallow the " (2)").
   std::map<std::string, int> seen;
   std::vector<std::string> dupTail;
   for (auto &t : s.tracks) {
@@ -1265,6 +1286,7 @@ AafSummary writeAaf(const Session &sessionIn, const std::string &path, const Aaf
   // A fade or crossfade: a Transition with a "Mono Audio Dissolve". In a sequence a transition
   // overlaps the components on both sides of it by its length; `cut` is where the edit point is
   // (0 = start: fade-in, len = end: fade-out, len/2 = centered crossfade).
+  // An AAF crossfade is always symmetric, so an uneven REAPER crossfade is evened out; the Pre-Flight says where.
   auto transition = [&](long long len, long long cut) {
     Obj *t = pool.make("1700");
     t->set(0x201, weak(TAG_DATADEF, DD_SOUND()), 0x02).set(0x202, i64(len)).set(0x1802, i64(cut));
@@ -1370,7 +1392,7 @@ AafSummary writeAaf(const Session &sessionIn, const std::string &path, const Aaf
         };
 
         // Positions, crossfades and fades in samples, already fitted so that no two
-        // transitions lie over each other (Pro Tools turns those into hard cuts).
+        // transitions lie over each other (Pro Tools turns those into hard cuts; 2026-12-13, PR #5).
         auto plan = planLane(clips, sr, opt.fades);
         for (size_t k = 0; k < clips.size(); k++) {
           const Clip *c = clips[k];
@@ -1410,6 +1432,10 @@ AafSummary writeAaf(const Session &sessionIn, const std::string &path, const Aaf
             // Resolve: the track level rides on the clip. Points at the clip's start and end and at every
             // envelope point in between, each times the clip's own gain; a level that never moves inside the
             // clip becomes a fixed clip gain, and 0 dB adds nothing.
+            // Why (2026-12-14, Bernd's tests in Resolve, commits 80e628d and 221c715, PR #8): Fairlight reads clip
+            // gain, also as a curve (VaryingValue), but drops track volume and its automation without a word.
+            // Rejected: one general AAF for Nuendo, Resolve and Logic alike (commit a7d878f, the same day); Resolve
+            // lost every track level with it, so it got a target of its own.
             seg = sourceClip(L, mm, 1, start);
             double cg = opt.gains ? c->gain : 1.0;
             double t0 = double(p) / sr, t1 = double(p + L) / sr;
@@ -1466,11 +1492,15 @@ AafSummary writeAaf(const Session &sessionIn, const std::string &path, const Aaf
           push(filler(fo), fo, false);
           sum.fades++;
         }
+        // The sequence's length must not be 0: a missing length was another cause of Nuendo's 801200CF (by 0.2.2).
         seq->set(0x202, i64(total));
 
         // Track pan (inside) and level (outside), as OperationGroups around the sequence, the
         // way Avid writes them. AAF pan: 0 left, 0.5 center, 1 right. A stereo pair is panned
-        // hard left / right; folder faders above the track are multiplied into its level.
+        // hard left / right; folder faders above the track are multiplied into its level when the
+        // user switches on "Add folder levels to the tracks" (2026-12-14, PR #8; 0.2 always did).
+        // Not carried (Pre-Flight says so): pan on stereo tracks, folder pan and folder automation,
+        // curve shapes other than linear and square (they become straight lines).
         Obj *node = seq;
         double totalS = double(total) / sr;
         if (nch == 2 || (nch == 1 && (!tr.panEnv.empty() || std::fabs(tr.pan) > 1e-6))) {
@@ -1513,6 +1543,8 @@ AafSummary writeAaf(const Session &sessionIn, const std::string &path, const Aaf
   // The template brings the object model (MetaDictionary), the dictionary, the header and the
   // weak-reference table, exactly as pyaaf2 wrote them. Only the header's LastModified date is
   // set to now. Our ContentStorage goes under the header as "Content-3b03".
+  // The template exists since 0.2.0 (2026-11-28, commit b57c9d1) and is made with tools/make_aaf_template.py from a
+  // pyaaf2 file; only the content (mobs and audio) is written here.
   Cfb cfb;
   std::map<std::string, int> dirs{{"/", 0}};
   for (auto &e : kAafTemplate) {

@@ -65,7 +65,7 @@ struct Track {
   std::string name;
   double volume = 1.0;                                     // fader, linear (VOLPAN)
   double pan = 0.0;                                        // -1 left .. +1 right (VOLPAN)
-  double folderGain = 1.0;                                 // product of the folder faders above
+  double folderGain = 1.0;                                 // product of the folder faders above (folder option)
   bool folderAutomation = false;                           // a folder above has volume or pan automation (not carried)
   std::vector<std::pair<std::string, double>> folderPans;  // non-center folder pans (no equivalent)
   std::vector<EnvPoint> volEnv;                            // active volume envelope (amplitude)
@@ -112,7 +112,8 @@ void probeWav(Source &s);
 // Cuts the WAV file at `path` to exactly `frames` sample frames, starting `skip` frames into its
 // audio: the first `skip` frames are dropped, and frames missing at the end are filled with
 // silence. Every other chunk stays as it was. Used for the guide mix, which REAPER renders a
-// little wider than the video so it can be cut here to the exact sample.
+// little wider than the video so it can be cut here to the exact sample (2026-12-13, PR #3: REAPER rounds a custom
+// render range to whole milliseconds).
 // Returns the number of frames the file had before, or -1 if it could not be read or written.
 long long fitWavLength(const std::string &path, long long skip, long long frames);
 
@@ -134,6 +135,7 @@ std::vector<std::vector<const Clip *>> lanes(const Track &t, int sampleRate);
 // crossfade at the start of a clip plus the fade-out or crossfade at its end must fit into the
 // clip. REAPER allows them to overlap (a short item with a crossfade and a long fade-out), Pro
 // Tools then rejects the dissolve ("improperly constructed audio dissolve") and makes a cut.
+// Added 2026-12-13 for Bernd's SpottingDemo import (PR #5, released in 0.2.5).
 struct LaneEdit {
   long long pos = 0, len = 0;  // where the clip starts on the timeline and how long it is
   long long head = 0;          // samples cut off the clip's start (added to its offset in the file)
@@ -159,6 +161,7 @@ size_t utf8Length(const std::string &text);
 // Fits a name into `limit` characters, the way Pro Tools needs its track names: `base` is shortened
 // so that base + tail fits, cut between characters (never inside an umlaut), without a trailing space.
 // `tail` (" (2)", " 2", ".L") is always kept whole. A limit of 0 means no limit.
+// Added 2026-12-12 (PR #1) after an umlaut cut in half swallowed the dot of ".L" in Pro Tools names.
 std::string fitName(const std::string &base, const std::string &tail, size_t limit);
 
 }  // namespace aafugo
